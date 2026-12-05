@@ -166,6 +166,9 @@ export default function Home() {
   });
 
   const [vacantUnits, setVacantUnits] = useState<VacantUnit[]>([]);
+  // Brand assets: uploaded Base64 overrides, else bundled defaults
+  const logoSrc = settings.logoData || "/brand/logo.png";
+  const stampSrc = settings.stampData || "/brand/stamp.png";
   const [paymentStatusFilter, setPaymentStatusFilter] = useState<string>("all");
   const [codeStatusFilter, setCodeStatusFilter] = useState<string>("all");
   const [moneyPlot, setMoneyPlot] = useState<string>("all");
@@ -257,15 +260,21 @@ export default function Home() {
 
   // Favicon from uploaded logo + admin actions
   useEffect(() => {
-    if (!settings.logoData) return;
     let link = document.querySelector('link[rel="icon"]') as HTMLLinkElement | null;
     if (!link) {
       link = document.createElement("link");
       link.rel = "icon";
       document.head.appendChild(link);
     }
-    link.href = settings.logoData;
-  }, [settings.logoData]);
+    link.href = logoSrc;
+    let apple = document.querySelector('link[rel="apple-touch-icon"]') as HTMLLinkElement | null;
+    if (!apple) {
+      apple = document.createElement("link");
+      apple.rel = "apple-touch-icon";
+      document.head.appendChild(apple);
+    }
+    apple.href = logoSrc;
+  }, [logoSrc]);
 
   function readImageFile(file: File, onLoaded: (dataUrl: string) => void) {
     if (!file.type.startsWith("image/")) { showToast("Please choose an image file"); return; }
@@ -366,7 +375,20 @@ export default function Home() {
     const payload = { ...tenant, status: "Vacant", noticeDate: "", expectedMoveOut: "", noticeNotes: "" };
     if (!online) { showToast("Go online to update"); return; }
     const res = await fetch("/api/tenants", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
-    if (res.ok) { const data = await res.json(); setTenants(prev => prev.map(t => t.id === tenant.id ? data : t)); showToast("Moved out — marked Vacant"); fetchAll(); }
+    if (res.ok) {
+      const data = await res.json();
+      setTenants(prev => prev.map(t => t.id === tenant.id ? data : t));
+      // Auto-list the unit under Vacant Units (if not already listed)
+      const already = vacantUnits.some(v => v.plotName === tenant.plotName && v.houseNo.toLowerCase() === tenant.houseNo.toLowerCase());
+      if (!already) {
+        try {
+          const vr = await fetch("/api/vacant-units", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ plotName: tenant.plotName, houseNo: tenant.houseNo, unitType: "House", monthlyRent: tenant.monthlyRent, status: "Cleaning/Repairs", notes: `Previous tenant: ${tenant.fullName} (moved out ${todayISO()})` }) });
+          if (vr.ok) { const vu = await vr.json(); setVacantUnits(prev => [...prev, vu]); }
+        } catch {}
+      }
+      showToast("Moved out — unit marked Vacant & listed in Vacant Units");
+      fetchAll();
+    }
   }
 
   async function fetchAll() {
@@ -526,10 +548,12 @@ export default function Home() {
   const filteredTenants = useMemo(() => {
     return tenants.filter(t => {
       if (plotFilter !== "all" && t.plotName !== plotFilter) return false;
-      if (t.status !== "Active" && statusFilter === "active") return false;
+      if (statusFilter === "active" && t.status !== "Active") return false;
+      if (statusFilter === "Notice Given" && t.status !== "Notice Given") return false;
+      if (statusFilter === "Vacant" && t.status !== "Vacant" && t.status !== "Vacated") return false;
       return true;
     });
-  }, [tenants, plotFilter]);
+  }, [tenants, plotFilter, statusFilter]);
 
   const activeTenants = useMemo(() => tenants.filter(t => t.status === "Active" && (plotFilter === "all" || t.plotName === plotFilter)), [tenants, plotFilter]);
 
@@ -647,7 +671,7 @@ export default function Home() {
       const q = tenantSearch.toLowerCase();
       list = list.filter(t => t.plotName.toLowerCase().includes(q) || t.houseNo.toLowerCase().includes(q) || t.fullName.toLowerCase().includes(q) || t.phone.includes(q));
     }
-    if (statusFilter !== "all" && statusFilter !== "active") {
+    if (["Paid", "Partial", "Unpaid", "Overpaid"].includes(statusFilter)) {
       list = list.filter(t => tenantRentStatus(t) === statusFilter);
     }
     return list.sort((a, b) => a.plotName.localeCompare(b.plotName) || a.houseNo.localeCompare(b.houseNo));
@@ -656,22 +680,26 @@ export default function Home() {
   const displayedPayments = useMemo(() => {
     let list = [...payments];
     if (plotFilter !== "all") list = list.filter(p => p.plotName === plotFilter);
+    if (paymentStatusFilter === "Pending") list = list.filter(p => p.status === "Pending");
+    else if (paymentStatusFilter === "Approved") list = list.filter(p => p.status !== "Pending");
     if (paymentSearch.trim()) {
       const q = paymentSearch.toLowerCase();
       list = list.filter(p => p.tenantName.toLowerCase().includes(q) || p.plotName.toLowerCase().includes(q) || p.houseNo.toLowerCase().includes(q) || p.receiptCode.toLowerCase().includes(q) || p.txnCode.toLowerCase().includes(q) || p.phone.includes(q));
     }
     return list.sort((a, b) => b.paymentDate.localeCompare(a.paymentDate));
-  }, [payments, plotFilter, paymentSearch]);
+  }, [payments, plotFilter, paymentSearch, paymentStatusFilter]);
 
   const codesList = useMemo(() => {
     let list = payments.filter(p => p.txnCode && p.txnCode.trim() !== "");
     if (plotFilter !== "all") list = list.filter(p => p.plotName === plotFilter);
+    if (codeStatusFilter === "Pending") list = list.filter(p => p.status === "Pending");
+    else if (codeStatusFilter === "Approved") list = list.filter(p => p.status !== "Pending");
     if (codeSearch.trim()) {
       const q = codeSearch.toLowerCase();
       list = list.filter(p => p.txnCode.toLowerCase().includes(q) || p.tenantName.toLowerCase().includes(q) || p.plotName.toLowerCase().includes(q) || p.houseNo.toLowerCase().includes(q) || p.phone.includes(q) || p.receiptCode.toLowerCase().includes(q));
     }
     return list.sort((a, b) => b.paymentDate.localeCompare(a.paymentDate));
-  }, [payments, plotFilter, codeSearch]);
+  }, [payments, plotFilter, codeSearch, codeStatusFilter]);
 
   const codesStats = useMemo(() => {
     const all = payments.filter(p => p.txnCode && p.txnCode.trim() !== "");
@@ -990,8 +1018,11 @@ export default function Home() {
   }
 
   function downloadLandlordReport() {
+    const toAbs = (u: string) => u.startsWith("data:") ? u : `${window.location.origin}${u}`;
+    const logoAbs = toAbs(logoSrc);
+    const stampAbs = toAbs(stampSrc);
     const rows = moneyRows.map(r => `<tr><td>${r.tenant.fullName}</td><td>${r.tenant.houseNo}</td><td style="text-align:right">${fmt(r.paid)}</td><td>${r.latest?.txnCode || "—"}</td><td>${r.latest && r.latest.status !== "Pending" ? "Approved" : "Pending"}</td></tr>`).join("\n");
-    const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Landlord Report — ${activeMoneyPlot === "all" ? "All Plots" : activeMoneyPlot} — ${monthLabel(monthFilter)}</title><style>body{font-family:Arial,sans-serif;max-width:800px;margin:40px auto;padding:20px;color:#111}h1{color:#0F3D2E;text-align:center}.sub{text-align:center;color:#555;font-size:12px}h2{color:#0F3D2E;font-size:16px;border-bottom:2px solid #0F3D2E;padding-bottom:6px;margin-top:24px}table{width:100%;border-collapse:collapse;font-size:13px;margin-top:10px}th{background:#f1f5f9;text-align:left;padding:8px;text-transform:uppercase;font-size:11px;color:#64748b}td{padding:8px;border-bottom:1px solid #e2e8f0}tr:nth-child(even){background:#f8fafc}.totals{margin-top:20px}.totals div{display:flex;justify-content:space-between;padding:10px;border-radius:10px;margin-top:6px;font-size:14px}.approved{background:#ecfdf5;border:1px solid #a7f3d0}.fee{background:#fffbeb;border:1px solid #fde68a}.net{background:#f0fdf4;border:2px solid #10b981;font-size:18px;font-weight:extrabold}.payout{background:#0F3D2E;color:#fff;padding:14px;border-radius:10px;text-align:center;margin-top:14px;font-size:13px}.stamp{margin-top:24px;text-align:center;border:3px solid #10b981;border-radius:50%;width:180px;height:180px;display:flex;align-items:center;justify-content:center;transform:rotate(-8deg);margin-left:auto;margin-right:auto;font-weight:bold;color:#059669;font-size:11px;letter-spacing:2px}@media print{body{margin:0}}</style></head><body><h1>${settings.agencyName}</h1><p class="sub">${settings.location} • ${settings.managerName} • ${settings.phone}</p><p class="sub">LANDLORD PAYMENT REPORT — ${activeMoneyPlot === "all" ? "All Plots" : activeMoneyPlot} — ${monthLabel(monthFilter)}</p><h2>Tenant-by-Tenant Payments</h2><table><thead><tr><th>Tenant</th><th>Unit</th><th style="text-align:right">Amount</th><th>Reference</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table><div class="totals"><div class="approved"><span>Total Collected (Approved)</span><b>${fmt(moneyTotals.approved)}</b></div><div><span>Pending (excluded)</span><b>${fmt(moneyTotals.pending)}</b></div><div class="fee"><span>Agent Fee (${moneyTotals.feePct}%)</span><b>− ${fmt(moneyTotals.fee)}</b></div><div class="approved"><span>Penalties</span><b>${fmt(moneyTotals.penalties)}</b></div><div class="net"><span>Net Remittance to Landlord</span><b>${fmt(moneyTotals.payout)}</b></div></div><div class="payout">Landlord Payout: ${moneyTotals.payoutInfo.bank} • Paybill ${moneyTotals.payoutInfo.paybill} • Account ${moneyTotals.payoutInfo.account} • ${moneyTotals.payoutInfo.name}</div>${settings.stampData && moneyTotals.approved > 0 ? `<div class="stamp"><img src="${settings.stampData}" style="width:90px;height:90px;object-fit:contain" /><div>APPROVED<br>${monthLabel(monthFilter).toUpperCase()}</div></div>` : ""}<p class="sub" style="margin-top:24px">Generated ${todayISO()} • ${settings.agencyName}</p></body></html>`;
+    const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Landlord Report — ${activeMoneyPlot === "all" ? "All Plots" : activeMoneyPlot} — ${monthLabel(monthFilter)}</title><style>body{font-family:Arial,sans-serif;max-width:800px;margin:40px auto;padding:20px;color:#111}h1{color:#0F3D2E;text-align:center}.sub{text-align:center;color:#555;font-size:12px}h2{color:#0F3D2E;font-size:16px;border-bottom:2px solid #0F3D2E;padding-bottom:6px;margin-top:24px}table{width:100%;border-collapse:collapse;font-size:13px;margin-top:10px}th{background:#f1f5f9;text-align:left;padding:8px;text-transform:uppercase;font-size:11px;color:#64748b}td{padding:8px;border-bottom:1px solid #e2e8f0}tr:nth-child(even){background:#f8fafc}.totals{margin-top:20px}.totals div{display:flex;justify-content:space-between;padding:10px;border-radius:10px;margin-top:6px;font-size:14px}.approved{background:#ecfdf5;border:1px solid #a7f3d0}.fee{background:#fffbeb;border:1px solid #fde68a}.net{background:#f0fdf4;border:2px solid #10b981;font-size:18px;font-weight:extrabold}.payout{background:#0F3D2E;color:#fff;padding:14px;border-radius:10px;text-align:center;margin-top:14px;font-size:13px}.stamp{margin-top:24px;text-align:center;border:3px solid #10b981;border-radius:50%;width:180px;height:180px;display:flex;align-items:center;justify-content:center;transform:rotate(-8deg);margin-left:auto;margin-right:auto;font-weight:bold;color:#059669;font-size:11px;letter-spacing:2px}@media print{body{margin:0}}</style></head><body><div style="text-align:center"><img src="${logoAbs}" style="width:90px;height:90px;object-fit:contain;border-radius:12px" /></div><h1>${settings.agencyName}</h1><p class="sub">${settings.location} • ${settings.managerName} • ${settings.phone}</p><p class="sub">LANDLORD PAYMENT REPORT — ${activeMoneyPlot === "all" ? "All Plots" : activeMoneyPlot} — ${monthLabel(monthFilter)}</p><h2>Tenant-by-Tenant Payments</h2><table><thead><tr><th>Tenant</th><th>Unit</th><th style="text-align:right">Amount</th><th>Reference</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table><div class="totals"><div class="approved"><span>Total Collected (Approved)</span><b>${fmt(moneyTotals.approved)}</b></div><div><span>Pending (excluded)</span><b>${fmt(moneyTotals.pending)}</b></div><div class="fee"><span>Agent Fee (${moneyTotals.feePct}%)</span><b>− ${fmt(moneyTotals.fee)}</b></div><div class="approved"><span>Penalties</span><b>${fmt(moneyTotals.penalties)}</b></div><div class="net"><span>Net Remittance to Landlord</span><b>${fmt(moneyTotals.payout)}</b></div></div><div class="payout">Landlord Payout: ${moneyTotals.payoutInfo.bank} • Paybill ${moneyTotals.payoutInfo.paybill} • Account ${moneyTotals.payoutInfo.account} • ${moneyTotals.payoutInfo.name}</div>${moneyTotals.approved > 0 ? `<div style="margin-top:24px;display:flex;justify-content:flex-end;align-items:center;gap:16px"><div style="text-align:right;font-size:11px;color:#555"><b style="color:#059669">APPROVED BY ADMIN</b><br>${settings.managerName} • ${todayISO()}</div><img src="${stampAbs}" style="width:140px;height:140px;object-fit:contain;transform:rotate(-8deg)" /></div>` : `<p style="text-align:center;margin-top:24px;color:#b45309;font-weight:bold;border:2px solid #fbbf24;background:#fffbeb;padding:10px;border-radius:999px">⏳ AWAITING ADMIN APPROVAL — NO STAMP</p>`}<p class="sub" style="margin-top:24px">Generated ${todayISO()} • ${settings.agencyName}</p></body></html>`;
     const win = window.open("", "_blank");
     if (win) { win.document.write(html); win.document.close(); setTimeout(() => { win.print(); }, 300); }
     const csv = ["Tenant,Unit,Amount Paid (KSh),Reference Code,Status", ...moneyRows.map(r => [r.tenant.fullName, r.tenant.houseNo, r.paid, r.latest?.txnCode || "—", r.latest && r.latest.status !== "Pending" ? "Approved" : "Pending"].join(","))].join("\n");
@@ -1494,11 +1525,9 @@ export default function Home() {
   return (
     <div className="min-h-screen relative">
       {/* Watermark across all views */}
-      {settings.logoData && (
-        <div className="pointer-events-none fixed inset-0 z-0 flex items-center justify-center overflow-hidden no-print" aria-hidden="true">
-          <img src={settings.logoData} alt="" style={{ opacity: 0.06 }} className="max-w-[70vw] max-h-[70vh] w-[50vw] h-[50vw] object-contain select-none" />
-        </div>
-      )}
+      <div className="pointer-events-none fixed inset-0 z-0 flex items-center justify-center overflow-hidden no-print" aria-hidden="true">
+        <img src={logoSrc} alt="" style={{ opacity: 0.07 }} className="max-w-[70vw] max-h-[70vh] w-[50vw] h-[50vw] object-contain select-none" />
+      </div>
       {/* Toast */}
       {toast && (
         <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white px-5 py-3 rounded-xl shadow-2xl text-sm font-medium flex items-center gap-2">
@@ -1512,11 +1541,7 @@ export default function Home() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4">
           <div className="flex flex-col lg:flex-row lg:items-center gap-4 justify-between">
             <div className="flex items-start gap-4">
-              {settings.logoData ? (
-                <img src={settings.logoData} alt="Agency Logo" className="w-12 h-12 rounded-2xl object-cover bg-white shrink-0" />
-              ) : (
-                <div className="w-12 h-12 rounded-2xl bg-amber-500 flex items-center justify-center text-2xl font-black text-[#0F3D2E] shrink-0">A</div>
-              )}
+              <img src={logoSrc} alt="Agency Logo" className="w-14 h-14 rounded-2xl object-cover bg-black shrink-0 ring-2 ring-amber-400" />
               <div>
                 <h1 className="text-lg sm:text-xl font-extrabold leading-tight tracking-tight">{settings.agencyName}</h1>
                 <p className="text-emerald-200 text-xs sm:text-sm mt-0.5">{settings.location} • Manager: {settings.managerName} • {settings.phone}</p>
@@ -1540,6 +1565,7 @@ export default function Home() {
                 <button onClick={() => setActiveTab("tenants")} className="bg-amber-500 hover:bg-amber-400 text-[#0F3D2E] font-bold text-sm px-4 py-2.5 rounded-xl">+ Add Tenant</button>
                 <button onClick={() => setActiveTab("payments")} className="bg-white hover:bg-emerald-50 text-[#0F3D2E] font-bold text-sm px-4 py-2.5 rounded-xl">Record Payment</button>
                 <button onClick={() => { setActiveTab("overview"); setTimeout(() => document.getElementById("reminders-card")?.scrollIntoView({ behavior: "smooth" }), 100); }} className="bg-orange-500 hover:bg-orange-400 text-white font-bold text-sm px-4 py-2.5 rounded-xl">⏰ Reminders ({reminderList.length})</button>
+                <button onClick={() => setActiveTab("approvals")} className={`font-bold text-sm px-4 py-2.5 rounded-xl ${payments.some(p => p.status === "Pending") ? "bg-emerald-400 text-[#0F3D2E] animate-pulse" : "bg-white/10 text-white border border-white/20"}`}>✅ Approvals ({payments.filter(p => p.status === "Pending").length})</button>
                 <button onClick={() => setActiveTab("backup")} className="bg-white/10 hover:bg-white/20 text-white font-semibold text-sm px-4 py-2.5 rounded-xl border border-white/20">✏️ Edit Agency Info</button>
                 <button onClick={fetchAll} className="bg-white/10 hover:bg-white/20 text-white font-semibold text-sm px-4 py-2.5 rounded-xl border border-white/20">↻ Refresh</button>
               </div>
@@ -1582,7 +1608,8 @@ export default function Home() {
           <div className="flex gap-2 overflow-x-auto pb-2">
             {([
               { id: "landlord", label: "👑 Landlord View", desc: "Read-only portal" },
-              { id: "money", label: "💵 Money Collected", desc: `${fmt(moneyTotals.approved)} approved` },
+              { id: "approvals", label: "✅ Approvals", desc: `${payments.filter(p => p.status === "Pending").length} pending codes` },
+            { id: "money", label: "💵 Money Collected", desc: `${fmt(moneyTotals.approved)} approved` },
             ] as { id: Tab; label: string; desc: string }[]).map(t => (
               <button key={t.id} onClick={() => setActiveTab(t.id)} className={`shrink-0 text-left px-4 py-3 rounded-2xl border-2 transition ${activeTab === t.id ? "bg-[#0F3D2E] text-white border-[#0F3D2E] shadow-lg" : "bg-white text-slate-700 border-slate-200 hover:border-emerald-300"}`}>
                 <div className="font-bold text-sm">{t.label}</div>
@@ -1855,7 +1882,7 @@ export default function Home() {
                       </div>
                       <div className="text-right">
                         <div className="font-extrabold text-emerald-700">{fmt(p.amount)}</div>
-                        <div className="text-[11px] text-slate-400">{p.receiptCode}</div>
+                        <div className="text-[11px] text-slate-400">{p.receiptCode} {p.status === "Pending" && <span className="font-extrabold text-amber-700">• ⏳ Pending</span>}</div>
                       </div>
                     </div>
                   ))}
@@ -1873,7 +1900,9 @@ export default function Home() {
                   <li>• Bills this month: <b className="text-white">⚡{fmt(activeTenants.reduce((s, t) => s + (t.electricityBill || 0), 0))} + 💧{fmt(activeTenants.reduce((s, t) => s + (t.waterBill || 0), 0))}</b></li>
                   <li>• Penalties applied: <b className="text-white">{fmt(kpis.penaltiesTotal)}</b></li>
                   <li>• Deposits held: <b className="text-white">{fmt(tenants.reduce((s, t) => s + t.securityDeposit, 0))}</b></li>
-                  <li>• Vacated units: <b className="text-white">{tenants.filter(t => t.status === "Vacated").length}</b></li>
+                  <li>• Notice given (moving out): <b className="text-white">{tenants.filter(t => t.status === "Notice Given").length}</b></li>
+                  <li>• Vacant units: <b className="text-white">{tenants.filter(t => t.status === "Vacant" || t.status === "Vacated").length + vacantUnits.length}</b> ({vacantUnits.filter(v => v.status === "Ready to Let").length} ready to let) <button onClick={() => setActiveTab("vacant")} className="ml-1 text-[11px] underline text-amber-300">manage</button></li>
+                  <li>• Pending approvals: <b className="text-white">{payments.filter(p => p.status === "Pending").length}</b> <button onClick={() => setActiveTab("approvals")} className="ml-1 text-[11px] underline text-amber-300">review</button></li>
                 </ul>
                 {tenants.length === 0 && (
                   <button onClick={seedDemo} className="w-full mt-4 bg-amber-500 text-[#0F3D2E] font-bold py-2.5 rounded-xl text-sm">Load Demo Data to Explore</button>
@@ -1974,6 +2003,8 @@ export default function Home() {
                   <option value="all">All Statuses</option>
                   <option value="active">Active Only</option>
                   <option>Paid</option><option>Partial</option><option>Unpaid</option><option>Overpaid</option>
+                  <option value="Notice Given">🚪 Notice Given</option>
+                  <option value="Vacant">🏚️ Vacant</option>
                 </select>
               </div>
               <div className="flex gap-2 flex-wrap">
@@ -1982,6 +2013,9 @@ export default function Home() {
                     {s === "all" ? "All" : s} {s !== "all" && `(${activeTenants.filter(t => tenantRentStatus(t) === s).length})`}
                   </button>
                 ))}
+                <button onClick={() => setStatusFilter("Notice Given")} className={`text-xs font-bold px-3 py-1.5 rounded-full border ${statusFilter === "Notice Given" ? "bg-orange-600 text-white border-orange-600" : "bg-orange-50 text-orange-700 border-orange-200"}`}>🚪 Notice Given ({tenants.filter(t => t.status === "Notice Given").length})</button>
+                <button onClick={() => setStatusFilter("Vacant")} className={`text-xs font-bold px-3 py-1.5 rounded-full border ${statusFilter === "Vacant" ? "bg-slate-700 text-white border-slate-700" : "bg-slate-50 text-slate-600 border-slate-200"}`}>🏚️ Vacant ({tenants.filter(t => t.status === "Vacant" || t.status === "Vacated").length})</button>
+                <button onClick={() => setActiveTab("vacant")} className="text-xs font-bold px-3 py-1.5 rounded-full border bg-amber-50 text-amber-800 border-amber-200">+ Add unit without tenant</button>
                 <span className="ml-auto text-xs text-slate-500 self-center">{displayedTenants.length} shown • {monthLabel(monthFilter)}</span>
               </div>
 
@@ -2002,7 +2036,13 @@ export default function Home() {
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="font-extrabold text-slate-900">{t.fullName}</span>
                           <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${stColor}`}>{st} • {monthLabel(monthFilter)}</span>
-                          <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${t.status === "Active" ? "bg-emerald-50 text-emerald-700 border border-emerald-200" : "bg-slate-100 text-slate-500"}`}>{t.status}</span>
+                          {t.status === "Notice Given" ? (
+                            <span className="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-orange-100 text-orange-800 border border-orange-300">🚪 Notice Given{t.expectedMoveOut ? ` (Vacating ${new Date(t.expectedMoveOut + "T00:00:00").toLocaleDateString("en-KE", { day: "numeric", month: "short", year: "numeric" })})` : " — Moving out soon"}</span>
+                          ) : t.status === "Vacant" || t.status === "Vacated" ? (
+                            <span className="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-slate-800 text-white">🏚️ Vacant</span>
+                          ) : (
+                            <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${t.status === "Active" ? "bg-emerald-50 text-emerald-700 border border-emerald-200" : "bg-slate-100 text-slate-500"}`}>{t.status}</span>
+                          )}
                           {overdue && <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-red-600 text-white">⏰ Overdue — Due {dueDateLabel(t, monthFilter)}</span>}
                         </div>
                         <div className="text-sm text-slate-600 mt-0.5">{t.plotName} • <b>House {t.houseNo}</b> • {t.phone || "No phone"} • <span className="text-xs">Due: {dueDateLabel(t, monthFilter)} (Day {t.rentDueDay || 5})</span></div>
@@ -2016,9 +2056,14 @@ export default function Home() {
                           <div className={`h-full rounded-full ${st === "Paid" || st === "Overpaid" ? "bg-emerald-500" : st === "Partial" ? "bg-amber-500" : "bg-red-400"}`} style={{ width: `${totalDue ? Math.min(100, (paid / totalDue) * 100) : 0}%` }} />
                         </div>
                         <div className="text-[11px] text-slate-400 mt-1">Deposit: {fmt(t.securityDeposit)} • Moved in: {t.moveInDate || "—"} • ⚡ Electricity: {fmt(t.electricityBill || 0)}/mo • 💧 Water: {fmt(t.waterBill || 0)}/mo • Penalty: {fmt(t.penaltyAmount || 0)}</div>
+                        {t.status === "Notice Given" && <div className="mt-2 text-[11px] bg-orange-50 border border-orange-200 text-orange-800 rounded-lg p-2">🚪 Notice given {t.noticeDate || "—"} • Expected move-out <b>{t.expectedMoveOut || "TBD"}</b>{t.noticeNotes ? ` • ${t.noticeNotes}` : ""} — confirm move-out when the tenant leaves to mark the unit Vacant.</div>}
                       </div>
                       <div className="flex sm:flex-col gap-1.5 shrink-0">
                         <button onClick={() => editTenant(t)} className="text-xs font-bold bg-slate-900 text-white px-3 py-2 rounded-lg">Edit</button>
+                        {t.status === "Active" && <button onClick={() => giveNotice(t)} className="text-xs font-bold bg-orange-500 text-white px-3 py-2 rounded-lg">🚪 Give Notice</button>}
+                        {t.status === "Notice Given" && <button onClick={() => confirmMoveOut(t)} className="text-xs font-bold bg-slate-700 text-white px-3 py-2 rounded-lg">✓ Confirm Move-Out</button>}
+                        {(t.status === "Active" || t.status === "Notice Given") && <button onClick={() => confirmMoveOut(t)} className="text-xs font-bold bg-slate-100 text-slate-700 border border-slate-300 px-3 py-2 rounded-lg">🏚️ Mark Vacant</button>}
+                        {(t.status === "Vacant" || t.status === "Vacated") && <button onClick={async () => { const payload = { ...t, status: "Active", noticeDate: "", expectedMoveOut: "", noticeNotes: "" }; const res = await fetch("/api/tenants", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }); if (res.ok) { const d = await res.json(); setTenants(prev => prev.map(x => x.id === t.id ? d : x)); showToast("Re-activated tenant"); } }} className="text-xs font-bold bg-emerald-600 text-white px-3 py-2 rounded-lg">↩ Re-activate</button>}
                         <button onClick={() => { setPForm(p => ({ ...p, tenantId: t.id, amount: bal ? String(bal) : "", forMonth: monthFilter })); setActiveTab("payments"); }} className="text-xs font-bold bg-emerald-600 text-white px-3 py-2 rounded-lg">Collect</button>
                         {t.phone && <a href={telLink(t.phone)} className="text-xs font-bold bg-slate-900 text-white px-3 py-2 rounded-lg text-center">📞 Call</a>}
                         {t.phone && <a href={waLink(t.phone, bal > 0 ? generateReminderMessage(t) : generateFullPaymentMessage(t))} target="_blank" rel="noreferrer" className="text-xs font-bold bg-green-500 text-white px-3 py-2 rounded-lg text-center">💬 WhatsApp</a>}
@@ -2170,6 +2215,13 @@ export default function Home() {
                 <div>
                   <h3 className="font-extrabold text-slate-900">Payment Transactions Ledger</h3>
                   <p className="text-xs text-slate-500">{displayedPayments.length} records • Sorted by date • {plotFilter === "all" ? "All Plots" : plotFilter}</p>
+                  <div className="flex gap-1.5 mt-2">
+                    {["all", "Pending", "Approved"].map(sf => (
+                      <button key={sf} onClick={() => setPaymentStatusFilter(sf)} className={`text-[11px] font-bold px-2.5 py-1 rounded-full border ${paymentStatusFilter === sf ? "bg-[#0F3D2E] text-white border-[#0F3D2E]" : "bg-white text-slate-600 border-slate-200"}`}>
+                        {sf === "all" ? "All" : sf === "Pending" ? `⏳ Pending (${payments.filter(p => p.status === "Pending").length})` : `✓ Approved (${payments.filter(p => p.status !== "Pending").length})`}
+                      </button>
+                    ))}
+                  </div>
                 </div>
                 <div className="flex gap-2 w-full sm:w-auto">
                   <input value={paymentSearch} onChange={e => setPaymentSearch(e.target.value)} placeholder="Search receipt, tenant, code..." className="flex-1 sm:w-64 border border-slate-300 rounded-xl px-3 py-2 text-sm outline-none" />
@@ -2191,8 +2243,13 @@ export default function Home() {
                         <td className="text-center px-3 py-3">{monthLabel(p.forMonth)}</td>
                         <td className="text-right px-3 py-3 font-extrabold text-emerald-700">{fmt(p.amount)}</td>
                         <td className="px-3 py-3 text-xs">{p.channel}</td>
-                        <td className="px-3 py-3 text-xs font-mono">{p.txnCode || "—"}</td>
+                        <td className="px-3 py-3 text-xs font-mono">{p.txnCode || "—"}<div className="mt-1">{p.status === "Pending" ? <span className="text-[10px] font-extrabold bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded-full">⏳ PENDING</span> : <span className="text-[10px] font-extrabold bg-emerald-100 text-emerald-700 px-1.5 py-0.5 rounded-full">✓ APPROVED</span>}</div></td>
                         <td className="text-center px-3 py-3 whitespace-nowrap">
+                          {p.status === "Pending" ? (
+                            <button onClick={() => approvePayment(p.id, true)} className="text-xs font-extrabold bg-emerald-600 text-white px-2.5 py-1.5 rounded-lg mr-1">✓ Approve</button>
+                          ) : (
+                            <button onClick={() => approvePayment(p.id, false)} className="text-xs font-bold bg-slate-100 text-slate-600 px-2.5 py-1.5 rounded-lg mr-1" title="Revert to Pending">↩</button>
+                          )}
                           <button onClick={() => setReceipt(p)} className="text-xs font-bold bg-slate-900 text-white px-2.5 py-1.5 rounded-lg mr-1">Receipt</button>
                           {(() => {
                             const t = tenants.find(x => x.id === p.tenantId);
@@ -2233,6 +2290,11 @@ export default function Home() {
                 <p className="text-xs text-slate-500 mt-0.5">Every M-Pesa / Paybill code you enter, grouped with sender name, phone, house & unit (plot). When tenants forward their payment messages, enter the code in Payments tab — it appears here automatically.</p>
                 <div className="flex flex-col sm:flex-row gap-2 mt-3">
                   <input value={codeSearch} onChange={e => setCodeSearch(e.target.value)} placeholder="Search code, sender, phone, house, plot..." className="flex-1 border border-slate-300 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-emerald-500" />
+                  <select value={codeStatusFilter} onChange={e => setCodeStatusFilter(e.target.value)} className="border border-slate-300 rounded-xl px-3 py-2.5 text-sm font-semibold outline-none">
+                    <option value="all">All statuses</option>
+                    <option value="Pending">⏳ Pending only</option>
+                    <option value="Approved">✓ Approved only</option>
+                  </select>
                   <button onClick={() => { if (!online) { showToast("Go online to export"); return; } window.open("/api/export?type=codes", "_blank"); }} className="bg-emerald-600 text-white text-sm font-bold px-4 py-2.5 rounded-xl">⬇ Export Codes CSV</button>
                   <button onClick={() => setActiveTab("payments")} className="bg-[#0F3D2E] text-white text-sm font-bold px-4 py-2.5 rounded-xl">+ Enter New Code</button>
                 </div>
@@ -2254,6 +2316,11 @@ export default function Home() {
                         <td className="px-3 py-3 whitespace-nowrap">{p.paymentDate}</td>
                         <td className="text-center px-3 py-3">{monthLabel(p.forMonth)}</td>
                         <td className="text-center px-3 py-3 whitespace-nowrap">
+                          {p.status === "Pending" ? (
+                            <button onClick={() => approvePayment(p.id, true)} className="text-xs font-extrabold bg-emerald-600 text-white px-2.5 py-1.5 rounded-lg mr-1">✓ Approve</button>
+                          ) : (
+                            <span className="text-[10px] font-extrabold bg-emerald-100 text-emerald-700 px-2 py-1 rounded-full mr-1">✓ APPROVED</span>
+                          )}
                           <button onClick={() => { navigator.clipboard.writeText(p.txnCode); showToast(`Copied code ${p.txnCode}`); }} className="text-xs font-bold bg-slate-100 px-2.5 py-1.5 rounded-lg mr-1">📋 Copy</button>
                           {p.phone && <a href={telLink(p.phone)} className="text-xs font-bold bg-slate-900 text-white px-2.5 py-1.5 rounded-lg mr-1">📞 Call</a>}
                           <button onClick={() => setReceipt(p)} className="text-xs font-bold bg-emerald-600 text-white px-2.5 py-1.5 rounded-lg mr-1">Receipt</button>
@@ -2301,6 +2368,7 @@ export default function Home() {
               <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
                 <h3 className="font-extrabold text-slate-900 text-lg">➕ Add Entry — {caretakerPlot}</h3>
                 <p className="text-xs text-slate-500 mt-1">Mobile-friendly. Select house code to auto-fill tenant. Saves to Codes Register automatically.</p>
+                <div className="mt-2 text-[11px] bg-amber-50 border border-amber-200 text-amber-800 rounded-lg p-2">ℹ️ Entries you save here are marked <b>Pending</b> until Admin approves them. Receipts get the official stamp after approval.</div>
                 <form onSubmit={handleCaretakerSubmit} className="mt-4 space-y-3">
                   <div>
                     <label className="text-xs font-bold text-slate-600">House / Unit Code *</label>
@@ -2356,6 +2424,7 @@ export default function Home() {
                       <div className="text-right shrink-0">
                         <div className="font-extrabold text-emerald-700">{fmt(p.amount)}</div>
                         <div className="text-[11px] text-slate-400">{p.receiptCode}</div>
+                        {p.status === "Pending" ? <span className="text-[10px] font-extrabold bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded-full">⏳ Pending</span> : <span className="text-[10px] font-extrabold bg-emerald-100 text-emerald-700 px-1.5 py-0.5 rounded-full">✓ Approved</span>}
                       </div>
                     </div>
                   ))}
@@ -2422,6 +2491,7 @@ export default function Home() {
             <div id="landlord-print" className="space-y-4">
               <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
                 <div className="text-center border-b-2 border-[#0F3D2E] pb-4">
+                  <img src={logoSrc} alt="Logo" className="w-16 h-16 mx-auto rounded-2xl object-cover bg-black mb-2" />
                   <h2 className="font-extrabold text-lg text-[#0F3D2E]">{settings.agencyName}</h2>
                   <p className="text-xs text-slate-500">{settings.location} • {settings.managerName} • {settings.phone}</p>
                   <span className="inline-block mt-2 bg-emerald-100 text-emerald-700 text-xs font-bold px-3 py-1 rounded-full">LANDLORD STATEMENT — {monthLabel(monthFilter)} — {landlordPlot === "all" ? "All Plots" : landlordPlot}</span>
@@ -2429,7 +2499,7 @@ export default function Home() {
                 <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mt-4">
                   <div className="bg-slate-50 rounded-xl p-4 text-center"><div className="text-[11px] font-bold uppercase text-slate-400">Total Units</div><div className="text-2xl font-extrabold mt-1">{landlordStats.totalUnits}</div></div>
                   <div className="bg-emerald-50 rounded-xl p-4 text-center"><div className="text-[11px] font-bold uppercase text-emerald-600">Occupied</div><div className="text-2xl font-extrabold mt-1 text-emerald-800">{landlordStats.occupied}</div></div>
-                  <div className="bg-amber-50 rounded-xl p-4 text-center"><div className="text-[11px] font-bold uppercase text-amber-600">Vacant</div><div className="text-2xl font-extrabold mt-1 text-amber-800">{landlordStats.vacant}</div></div>
+                  <div className="bg-amber-50 rounded-xl p-4 text-center"><div className="text-[11px] font-bold uppercase text-amber-600">Vacant</div><div className="text-2xl font-extrabold mt-1 text-amber-800">{landlordStats.vacant + vacantUnits.filter(v => landlordPlot === "all" || v.plotName === landlordPlot).length}</div><div className="text-[10px] text-amber-700">{tenants.filter(t => t.status === "Notice Given" && (landlordPlot === "all" || t.plotName === landlordPlot)).length} on notice</div></div>
                   <div className="bg-slate-900 rounded-xl p-4 text-center text-white"><div className="text-[11px] font-bold uppercase text-slate-400">Collection Rate</div><div className="text-2xl font-extrabold mt-1">{landlordStats.rate}%</div></div>
                 </div>
                 <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 mt-3">
@@ -2454,7 +2524,7 @@ export default function Home() {
                           <td className="text-right px-3 py-3 text-emerald-700 font-semibold">{fmt(r.paid)}</td>
                           <td className="text-right px-3 py-3 text-red-600 font-semibold">{fmt(r.balance)}</td>
                           <td className="text-center px-3 py-3"><span className={`text-xs font-bold px-2 py-1 rounded-full ${r.status === "Paid" ? "bg-emerald-100 text-emerald-700" : r.status === "Partial" ? "bg-amber-100 text-amber-700" : r.status === "Unpaid" ? "bg-red-100 text-red-700" : "bg-violet-100 text-violet-700"}`}>{r.status}</span></td>
-                          <td className="px-3 py-3 font-mono text-xs">{r.latestCode}</td>
+                          <td className="px-3 py-3 font-mono text-xs">{r.latestCode}{(() => { const lp = payments.filter(p => p.tenantId === r.tenant.id && p.forMonth === monthFilter); if (!lp.length) return null; const anyPending = lp.some(p => p.status === "Pending"); return <div className="mt-0.5">{anyPending ? <span className="text-[10px] font-extrabold bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded-full">⏳ Awaiting approval</span> : <span className="text-[10px] font-extrabold bg-emerald-100 text-emerald-700 px-1.5 py-0.5 rounded-full">✓ Approved</span>}</div>; })()}</td>
                         </tr>
                       ))}
                       {landlordUnitRows.length === 0 && <tr><td colSpan={8} className="text-center py-8 text-slate-400">No units in selection</td></tr>}
@@ -2477,11 +2547,102 @@ export default function Home() {
                     <div className="text-[11px] text-slate-400 mt-1">Edit per-plot payout details in Plots tab, or global defaults in Backup & Settings.</div>
                   </div>
                 </div>
+                {(() => {
+                  const approvedCollected = payments.filter(p => (landlordPlot === "all" || p.plotName === landlordPlot) && p.forMonth === monthFilter && p.status !== "Pending").reduce((x, p) => x + p.amount, 0);
+                  const pendingCollected = payments.filter(p => (landlordPlot === "all" || p.plotName === landlordPlot) && p.forMonth === monthFilter && p.status === "Pending").reduce((x, p) => x + p.amount, 0);
+                  return approvedCollected > 0 ? (
+                    <div className="mt-5 flex items-center justify-between gap-3">
+                      <div className="text-[11px] text-slate-500">{pendingCollected > 0 && <div className="text-amber-700 font-bold">⏳ {fmt(pendingCollected)} still pending approval (excluded from stamp)</div>}<div className="font-bold text-emerald-700 mt-1">✓ APPROVED COLLECTIONS</div><div>{settings.managerName} • {todayISO()}</div></div>
+                      <img src={stampSrc} alt="Official Stamp" className="w-32 h-32 object-contain rotate-[-8deg] opacity-90" />
+                    </div>
+                  ) : (
+                    <div className="mt-5 flex justify-center"><span className="bg-amber-100 text-amber-800 border border-amber-300 text-xs font-extrabold px-4 py-2 rounded-full tracking-wider">⏳ AWAITING ADMIN APPROVAL — NO STAMP</span></div>
+                  );
+                })()}
                 <p className="text-center text-[11px] text-slate-400 mt-4">Generated by {settings.agencyName} • {settings.managerName} ({settings.phone}) • {settings.location}</p>
               </div>
             </div>
           </div>
         )}
+
+        {/* APPROVALS TAB — approve codes sent by caretakers */}
+        {activeTab === "approvals" && (() => {
+          const pendingAll = payments.filter(p => p.status === "Pending").sort((a, b) => b.paymentDate.localeCompare(a.paymentDate));
+          const pendingByPlot = uniquePlots.map(name => ({ plot: name, items: pendingAll.filter(p => p.plotName === name) })).filter(g => g.items.length > 0);
+          const approvedToday = payments.filter(p => p.status !== "Pending" && p.approvedAt && String(p.approvedAt).slice(0, 10) === todayISO());
+          const approveAll = async (items: Payment[]) => {
+            if (!items.length) return;
+            if (!confirm(`Approve all ${items.length} pending payment(s)?`)) return;
+            for (const it of items) { await approvePayment(it.id, true); }
+            showToast(`Approved ${items.length} payment(s) — stamps applied`);
+          };
+          return (
+            <div className="space-y-4 mt-4 pb-10">
+              <div className="bg-[#0F3D2E] text-white rounded-2xl p-5 shadow-sm flex flex-col sm:flex-row justify-between gap-3 items-start sm:items-center">
+                <div>
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-amber-300">Admin Approval Gate</div>
+                  <h3 className="font-extrabold text-xl mt-1">✅ Approve Codes from Caretakers</h3>
+                  <p className="text-xs text-emerald-200 mt-0.5">Caretaker entries arrive here as <b className="text-white">Pending</b>. Approve to stamp receipts, include in landlord payout & Money Collected.</p>
+                </div>
+                <div className="flex gap-2 flex-wrap">
+                  <div className="bg-white/10 border border-white/20 rounded-xl px-4 py-2 text-center"><div className="text-2xl font-extrabold text-amber-300">{pendingAll.length}</div><div className="text-[10px] uppercase font-bold text-emerald-200">Pending</div></div>
+                  <div className="bg-white/10 border border-white/20 rounded-xl px-4 py-2 text-center"><div className="text-2xl font-extrabold">{fmt(pendingAll.reduce((x, p) => x + p.amount, 0))}</div><div className="text-[10px] uppercase font-bold text-emerald-200">Awaiting</div></div>
+                  <div className="bg-white/10 border border-white/20 rounded-xl px-4 py-2 text-center"><div className="text-2xl font-extrabold text-emerald-300">{approvedToday.length}</div><div className="text-[10px] uppercase font-bold text-emerald-200">Approved today</div></div>
+                  {pendingAll.length > 0 && <button onClick={() => approveAll(pendingAll)} className="bg-amber-500 text-[#0F3D2E] font-extrabold px-4 py-2.5 rounded-xl text-sm self-center">✓ Approve All ({pendingAll.length})</button>}
+                </div>
+              </div>
+
+              {pendingByPlot.map(g => (
+                <div key={g.plot} className="bg-white rounded-2xl border border-amber-200 shadow-sm overflow-hidden">
+                  <div className="p-4 border-b border-amber-100 bg-amber-50 flex justify-between items-center">
+                    <div><h4 className="font-extrabold text-slate-900">🧑‍🔧 {g.plot}</h4><p className="text-xs text-amber-700">{g.items.length} pending • {fmt(g.items.reduce((x, p) => x + p.amount, 0))}</p></div>
+                    <button onClick={() => approveAll(g.items)} className="bg-emerald-600 text-white font-bold px-3 py-2 rounded-lg text-xs">✓ Approve all in {g.plot}</button>
+                  </div>
+                  <div className="divide-y divide-slate-100">
+                    {g.items.map(p => {
+                      const t = tenants.find(x => x.id === p.tenantId);
+                      const paid = t ? paidForTenant(t.id, p.forMonth) : p.amount;
+                      const due = t ? tenantTotalDue(t, p.forMonth, paid) : 0;
+                      const dupCode = p.txnCode ? payments.filter(x => x.txnCode && x.txnCode.toLowerCase() === p.txnCode.toLowerCase()).length > 1 : false;
+                      return (
+                        <div key={p.id} className="p-4 flex flex-col lg:flex-row lg:items-center gap-3">
+                          <div className="w-11 h-11 rounded-full bg-amber-500 text-[#0F3D2E] flex items-center justify-center font-extrabold shrink-0">{p.tenantName.split(" ").map(w => w[0]).join("").slice(0, 2).toUpperCase()}</div>
+                          <div className="flex-1 min-w-0">
+                            <div className="flex flex-wrap items-center gap-2"><span className="font-extrabold">{p.tenantName}</span><span className="text-xs text-slate-500">House {p.houseNo} • {p.phone || "no phone"}</span>{dupCode && <span className="text-[10px] font-extrabold bg-red-100 text-red-700 px-2 py-0.5 rounded-full">⚠ DUPLICATE CODE</span>}</div>
+                            <div className="text-xs text-slate-600 mt-1">Code <span className="font-mono font-bold bg-slate-900 text-white px-1.5 py-0.5 rounded">{p.txnCode || "— no code —"}</span> • {p.channel} • {p.paymentDate} • For {monthLabel(p.forMonth)} • Receipt {p.receiptCode}</div>
+                            {t && <div className="text-[11px] text-slate-500 mt-1">Tenant due {fmt(due)} • paid so far {fmt(paid)} (incl. this) • balance {fmt(Math.max(0, due - paid))}</div>}
+                          </div>
+                          <div className="text-right shrink-0"><div className="text-xl font-extrabold text-emerald-700">{fmt(p.amount)}</div></div>
+                          <div className="flex gap-1.5 shrink-0 flex-wrap">
+                            <button onClick={() => approvePayment(p.id, true)} className="text-xs font-extrabold bg-emerald-600 text-white px-3 py-2 rounded-lg">✓ Approve</button>
+                            <button onClick={() => setReceipt(p)} className="text-xs font-bold bg-slate-900 text-white px-3 py-2 rounded-lg">Receipt</button>
+                            <button onClick={() => editPayment(p)} className="text-xs font-bold bg-amber-500 text-[#0F3D2E] px-3 py-2 rounded-lg">Edit</button>
+                            {p.phone && <a href={telLink(p.phone)} className="text-xs font-bold bg-slate-100 px-3 py-2 rounded-lg">📞</a>}
+                            <button onClick={() => deletePayment(p.id)} className="text-xs font-bold bg-red-50 text-red-700 border border-red-200 px-3 py-2 rounded-lg">Reject</button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+              {pendingAll.length === 0 && (
+                <div className="bg-white rounded-2xl border border-dashed border-emerald-300 p-12 text-center">
+                  <div className="text-4xl">🎉</div>
+                  <p className="font-extrabold text-emerald-800 mt-2">All caught up — no pending codes</p>
+                  <p className="text-xs text-slate-500 mt-1">New caretaker entries will appear here automatically for your approval.</p>
+                </div>
+              )}
+
+              {approvedToday.length > 0 && (
+                <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+                  <h4 className="font-extrabold text-slate-900 text-sm">Approved today ({approvedToday.length})</h4>
+                  <div className="mt-2 flex flex-wrap gap-2">{approvedToday.map(p => <span key={p.id} className="text-[11px] bg-emerald-50 border border-emerald-200 text-emerald-800 px-2 py-1 rounded-full">{p.tenantName} • H{p.houseNo} • {fmt(p.amount)} <button onClick={() => approvePayment(p.id, false)} className="ml-1 text-slate-400 hover:text-red-600" title="Undo">↩</button></span>)}</div>
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
         {/* MONEY COLLECTED TAB (Admin + Landlord) */}
         {activeTab === "money" && (
@@ -2513,7 +2674,7 @@ export default function Home() {
               {/* Hard-copy report (prints clean) */}
               <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm">
                 <div className="text-center border-b-2 border-[#0F3D2E] pb-4">
-                  {settings.logoData && <img src={settings.logoData} alt="Logo" className="w-20 h-20 mx-auto object-contain mb-2" />}
+                  <img src={logoSrc} alt="Logo" className="w-20 h-20 mx-auto object-contain mb-2 rounded-xl" />
                   <h2 className="font-extrabold text-xl text-[#0F3D2E]">{settings.agencyName}</h2>
                   <p className="text-xs text-slate-500">{settings.location} • Manager: {settings.managerName} • {settings.phone}</p>
                   <span className="inline-block mt-2 bg-emerald-100 text-emerald-700 text-xs font-bold px-3 py-1 rounded-full">LANDLORD PAYMENT REPORT — {activeMoneyPlot === "all" ? "All Plots" : activeMoneyPlot} — {monthLabel(monthFilter)}</span>
@@ -2549,14 +2710,13 @@ export default function Home() {
                   <div className="bg-slate-900 text-white p-4 rounded-xl text-center"><div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Landlord Payout Account</div><div className="font-extrabold mt-1">{moneyTotals.payoutInfo.bank} • Paybill {moneyTotals.payoutInfo.paybill} • Account {moneyTotals.payoutInfo.account}</div><div className="text-sm text-slate-300">{moneyTotals.payoutInfo.name}</div></div>
                 </div>
 
-                {settings.stampData && moneyTotals.approved > 0 && (
-                  <div className="mt-5 flex items-center justify-center">
-                    <div className="relative inline-block border-4 border-emerald-600 rounded-full px-6 py-4 text-center rotate-[-3deg] shadow-lg bg-white/90">
-                      <img src={settings.stampData} alt="Stamp" className="w-24 h-24 object-contain mx-auto" />
-                      <div className="text-[10px] font-extrabold text-emerald-700 tracking-widest mt-1">AMBUA NEST REALTY • ELDORET, KENYA</div>
-                      <div className="text-[9px] text-emerald-600 mt-0.5">APPROVED • {monthLabel(monthFilter).toUpperCase()}</div>
-                    </div>
+                {moneyTotals.approved > 0 ? (
+                  <div className="mt-5 flex items-center justify-end gap-4">
+                    <div className="text-right text-[11px] text-slate-500"><div className="font-bold text-emerald-700">APPROVED BY ADMIN</div><div>{settings.managerName} • {todayISO()}</div></div>
+                    <img src={stampSrc} alt="Official Stamp" className="w-32 h-32 object-contain rotate-[-8deg] opacity-90" />
                   </div>
+                ) : (
+                  <div className="mt-5 flex justify-center"><span className="bg-amber-100 text-amber-800 border border-amber-300 text-xs font-extrabold px-4 py-2 rounded-full tracking-wider">⏳ AWAITING ADMIN APPROVAL — NO STAMP</span></div>
                 )}
 
                 <p className="text-center text-[10px] text-slate-400 mt-5 border-t border-slate-100 pt-3">Generated on {todayISO()} • {settings.agencyName} • {settings.managerName}</p>
@@ -2743,6 +2903,35 @@ export default function Home() {
                 </div>
               </div>
 
+              {/* Brand: Logo + Official Stamp uploaders */}
+              <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+                <h3 className="font-extrabold text-slate-900 text-lg">🎨 Brand Logo & Official Stamp</h3>
+                <p className="text-xs text-slate-500 mt-0.5">Your Ambua Nest Realty logo and stamp are pre-loaded. Upload your own originals to replace them — saved as Base64 so they persist across reloads, backups and devices.</p>
+                <div className="grid sm:grid-cols-2 gap-4 mt-4">
+                  <div className="border border-slate-200 rounded-xl p-4 text-center bg-slate-50">
+                    <div className="text-xs font-extrabold uppercase tracking-wider text-slate-500">Agency Logo</div>
+                    <img src={logoSrc} alt="Logo preview" className="w-28 h-28 mx-auto mt-3 rounded-2xl object-cover bg-black shadow" />
+                    <p className="text-[11px] text-slate-500 mt-2">Header badge • favicon/app icon • faded watermark on every view</p>
+                    <label className="inline-block mt-3 bg-[#0F3D2E] text-white font-bold px-4 py-2 rounded-xl text-xs cursor-pointer">
+                      ⬆ Upload Agency Logo
+                      <input type="file" accept="image/*" className="hidden" onChange={e => { const f = e.target.files?.[0]; if (f) readImageFile(f, d => saveImageData("logoData", d)); e.currentTarget.value = ""; }} />
+                    </label>
+                    {settings.logoData && <button onClick={() => saveImageData("logoData", "")} className="block mx-auto mt-2 text-[11px] font-bold text-red-600">Reset to default logo</button>}
+                  </div>
+                  <div className="border border-slate-200 rounded-xl p-4 text-center bg-slate-50">
+                    <div className="text-xs font-extrabold uppercase tracking-wider text-slate-500">Official Stamp</div>
+                    <img src={stampSrc} alt="Stamp preview" className="w-28 h-28 mx-auto mt-3 object-contain rotate-[-8deg]" />
+                    <p className="text-[11px] text-slate-500 mt-2">Stamped on <b>approved</b> tenant receipts & landlord statements only</p>
+                    <label className="inline-block mt-3 bg-emerald-600 text-white font-bold px-4 py-2 rounded-xl text-xs cursor-pointer">
+                      ⬆ Upload Official Stamp
+                      <input type="file" accept="image/*" className="hidden" onChange={e => { const f = e.target.files?.[0]; if (f) readImageFile(f, d => saveImageData("stampData", d)); e.currentTarget.value = ""; }} />
+                    </label>
+                    {settings.stampData && <button onClick={() => saveImageData("stampData", "")} className="block mx-auto mt-2 text-[11px] font-bold text-red-600">Reset to default stamp</button>}
+                  </div>
+                </div>
+                <div className="mt-3 text-[11px] bg-amber-50 border border-amber-200 text-amber-800 rounded-lg p-2">Stamp rule: <b>Pending</b> payments (from caretakers) show "AWAITING ADMIN APPROVAL" instead of the stamp. Approve them in the <b>✅ Approvals</b> tab to stamp.</div>
+              </div>
+
               <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
                 <h3 className="font-extrabold text-slate-900 text-lg">✏️ Agency Header & Receipt Settings — Edit Here</h3>
                 <p className="text-xs text-slate-500">Shown on header and printed receipts. Edit and Save — no restart needed.</p>
@@ -2913,10 +3102,11 @@ export default function Home() {
           <div className="bg-white rounded-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto shadow-2xl" onClick={e => e.stopPropagation()}>
             <div id="receipt-print" className="p-6">
               <div className="text-center border-b-2 border-[#0F3D2E] pb-4">
-                <div className="w-12 h-12 mx-auto rounded-2xl bg-[#0F3D2E] text-amber-400 flex items-center justify-center text-xl font-black">A</div>
+                <img src={logoSrc} alt="Logo" className="w-16 h-16 mx-auto rounded-2xl object-cover bg-black" />
                 <h2 className="font-extrabold text-lg text-[#0F3D2E] mt-2">{settings.agencyName}</h2>
                 <p className="text-xs text-slate-500">{settings.location} • {settings.managerName} • {settings.phone}</p>
                 <span className="inline-block mt-2 bg-emerald-100 text-emerald-700 text-xs font-bold px-3 py-1 rounded-full">OFFICIAL RENT RECEIPT</span>
+                {receipt.status === "Pending" && <div className="mt-2"><span className="inline-block bg-amber-100 text-amber-800 border border-amber-300 text-[11px] font-extrabold px-3 py-1 rounded-full tracking-wider">⏳ AWAITING ADMIN APPROVAL</span></div>}
               </div>
               <div className="mt-4 space-y-2 text-sm">
                 <div className="flex justify-between"><span className="text-slate-500">Receipt No.</span><b>{receipt.receiptCode}</b></div>
@@ -2951,6 +3141,14 @@ export default function Home() {
                   );
                 })()}
                 {receipt.notes && <div className="text-xs bg-slate-50 p-3 rounded-lg mt-3"><b>Notes:</b> {receipt.notes}</div>}
+                {receipt.status !== "Pending" ? (
+                  <div className="mt-4 flex items-center justify-between gap-3">
+                    <div className="text-[11px] text-slate-500"><div className="font-bold text-emerald-700">✓ APPROVED</div><div>{receipt.approvedAt ? new Date(receipt.approvedAt).toLocaleDateString("en-KE", { day: "numeric", month: "short", year: "numeric" }) : receipt.paymentDate}</div><div>{settings.managerName}</div></div>
+                    <img src={stampSrc} alt="Official Stamp" className="w-28 h-28 object-contain rotate-[-10deg] opacity-90" />
+                  </div>
+                ) : (
+                  <div className="mt-4 bg-amber-50 border border-dashed border-amber-300 rounded-xl p-3 text-center text-[11px] text-amber-800 font-semibold">This receipt is provisional. The official stamp will appear once Admin approves the payment.</div>
+                )}
                 <p className="text-center text-[11px] text-slate-400 mt-4">Thank you for your payment. • {settings.agencyName}</p>
               </div>
             </div>
@@ -3018,6 +3216,35 @@ export default function Home() {
                 <button onClick={() => { const w = window.open("", "_blank"); if (w) { w.document.write(`<pre style="font-family:sans-serif;padding:20px;white-space:pre-wrap">${remText.replace(/</g, "&lt;")}</pre>`); w.document.close(); w.print(); } }} className="bg-white border-2 border-slate-300 font-bold py-3 rounded-xl text-sm">🖨 Print Reminder</button>
               </div>
               <p className="text-[11px] text-slate-400 mt-3 text-center">Tip: Edit the reminder template in Backup & Settings to customize all future reminders.</p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Give Notice to Vacate Modal */}
+      {noticeTenant && (
+        <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4" onClick={() => setNoticeTenant(null)}>
+          <div className="bg-white rounded-2xl max-w-md w-full shadow-2xl" onClick={e => e.stopPropagation()}>
+            <div className="p-5 border-b border-slate-100 bg-orange-50 rounded-t-2xl">
+              <h3 className="font-extrabold text-lg text-orange-800">🚪 Give Notice to Vacate</h3>
+              <p className="text-xs text-slate-600 mt-0.5">{noticeTenant.fullName} • {noticeTenant.plotName} • House {noticeTenant.houseNo}</p>
+            </div>
+            <div className="p-5 space-y-3">
+              <div className="grid grid-cols-2 gap-3">
+                <div><label className="text-xs font-bold text-slate-600">Notice Date</label><input type="date" value={noticeForm.noticeDate} onChange={e => setNoticeForm({ ...noticeForm, noticeDate: e.target.value })} className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-2.5 text-sm outline-none" /></div>
+                <div><label className="text-xs font-bold text-slate-600">Expected Move-Out</label><input type="date" value={noticeForm.expectedMoveOut} onChange={e => setNoticeForm({ ...noticeForm, expectedMoveOut: e.target.value })} className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-2.5 text-sm outline-none" /></div>
+              </div>
+              <div className="flex gap-1.5 flex-wrap">
+                {[["+30 days", 30], ["+60 days", 60], ["End of month", -1]].map(([label, days]) => (
+                  <button key={label as string} type="button" onClick={() => { const base = new Date(noticeForm.noticeDate || todayISO()); let d: Date; if (days === -1) d = new Date(base.getFullYear(), base.getMonth() + 1, 0); else { d = new Date(base); d.setDate(d.getDate() + (days as number)); } setNoticeForm({ ...noticeForm, expectedMoveOut: d.toISOString().slice(0, 10) }); }} className="text-[11px] font-bold bg-orange-100 text-orange-800 px-2.5 py-1 rounded-full">{label as string}</button>
+                ))}
+              </div>
+              <div><label className="text-xs font-bold text-slate-600">Notes</label><textarea value={noticeForm.notes} onChange={e => setNoticeForm({ ...noticeForm, notes: e.target.value })} placeholder="e.g. Relocating to Nairobi, deposit refund after inspection" className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-2.5 text-sm outline-none min-h-[70px]" /></div>
+              <div className="text-[11px] bg-slate-50 rounded-lg p-2 text-slate-600">Unit will show as <b>Notice Given (Vacating {noticeForm.expectedMoveOut || "date"})</b>. When they leave, tap <b>Confirm Move-Out</b> to mark it Vacant and list it under Vacant Units.</div>
+              <div className="flex gap-2 pt-1">
+                <button onClick={submitNotice} className="flex-1 bg-orange-600 text-white font-extrabold py-3 rounded-xl text-sm">Save Notice</button>
+                <button onClick={() => setNoticeTenant(null)} className="px-5 bg-slate-100 font-bold rounded-xl text-sm">Cancel</button>
+              </div>
             </div>
           </div>
         </div>
