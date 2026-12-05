@@ -1,15 +1,16 @@
 import { db } from "@/db";
-import { plots, tenants, payments, settings, vacantUnits } from "@/db/schema";
+import { plots, tenants, payments, settings, vacantUnits, notifications } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { NextRequest, NextResponse } from "next/server";
 
 export async function GET() {
-  const [p, t, pay, s, v] = await Promise.all([
+  const [p, t, pay, s, v, n] = await Promise.all([
     db.select().from(plots),
     db.select().from(tenants),
     db.select().from(payments),
     db.select().from(settings),
     db.select().from(vacantUnits),
+    db.select().from(notifications),
   ]);
   const data = {
     exportedAt: new Date().toISOString(),
@@ -18,6 +19,7 @@ export async function GET() {
     tenants: t,
     payments: pay,
     vacantUnits: v,
+    notifications: n,
     settings: s[0] || null,
   };
   return new NextResponse(JSON.stringify(data, null, 2), {
@@ -91,7 +93,19 @@ export async function POST(req: NextRequest) {
         notes: pay.notes || "",
         status: pay.status || "Approved",
         approvedAt: pay.approvedAt ? new Date(pay.approvedAt) : null,
+        reviewedBy: pay.reviewedBy || "",
+        reviewNotes: pay.reviewNotes || "",
+        reviewedAt: pay.reviewedAt ? new Date(pay.reviewedAt) : null,
+        notifiedUnderReviewAt: pay.notifiedUnderReviewAt ? new Date(pay.notifiedUnderReviewAt) : null,
+        notifiedConfirmedAt: pay.notifiedConfirmedAt ? new Date(pay.notifiedConfirmedAt) : null,
       }).onConflictDoNothing();
+    }
+  }
+  // Restore notifications
+  if (data.notifications?.length) {
+    await db.delete(notifications);
+    for (const nt of data.notifications) {
+      await db.insert(notifications).values({ id: nt.id, type: nt.type || "info", title: nt.title || "", message: nt.message || "", paymentId: nt.paymentId || null, tenantId: nt.tenantId || null, tenantName: nt.tenantName || "", plotName: nt.plotName || "", houseNo: nt.houseNo || "", phone: nt.phone || "", read: !!nt.read }).onConflictDoNothing();
     }
   }
   // Restore vacant units

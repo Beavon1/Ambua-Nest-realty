@@ -1,5 +1,5 @@
 import { db } from "@/db";
-import { payments, tenants } from "@/db/schema";
+import { payments, tenants, notifications } from "@/db/schema";
 import { eq, sql } from "drizzle-orm";
 import { NextRequest, NextResponse } from "next/server";
 
@@ -38,7 +38,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: `Receipt code ${receiptCode} already exists` }, { status: 409 });
   }
 
-  const status = body.status === "Pending" ? "Pending" : "Approved";
+  const status = body.status === "Pending" ? "Pending" : body.status === "Not Approved" ? "Not Approved" : "Approved";
   const [row] = await db.insert(payments).values({
     tenantId: body.tenantId || null,
     plotName: body.plotName || tenantRow?.plotName || "",
@@ -54,7 +54,19 @@ export async function POST(req: NextRequest) {
     notes: body.notes || "",
     status,
     approvedAt: status === "Approved" ? new Date() : null,
+    reviewedBy: status === "Approved" ? (body.reviewedBy || "Admin") : "",
+    reviewedAt: status === "Approved" ? new Date() : null,
+    reviewNotes: body.reviewNotes || "",
   }).returning();
+  if (status === "Pending") {
+    // Stage 1: caretaker submission -> Pending / Under Review (notification only; WhatsApp is manual one-tap)
+    await db.insert(notifications).values({
+      type: "under_review",
+      title: `Code received — ${row.tenantName} (H${row.houseNo}, ${row.plotName})`,
+      message: `Caretaker submitted ${row.txnCode ? `code ${row.txnCode} ` : ""}KSh ${row.amount.toLocaleString()} for ${row.forMonth}. Status: Pending / Under Review. Tap "Send Under Review (WhatsApp)" to inform the tenant.`,
+      paymentId: row.id, tenantId: row.tenantId || null, tenantName: row.tenantName, plotName: row.plotName, houseNo: row.houseNo, phone: row.phone,
+    });
+  }
   return NextResponse.json(row, { status: 201 });
 }
 
@@ -103,10 +115,18 @@ export async function PUT(req: NextRequest) {
   if (body.status === "Approved") {
     updateData.status = "Approved";
     updateData.approvedAt = new Date();
+    updateData.reviewedAt = new Date();
+    if (body.reviewedBy) updateData.reviewedBy = body.reviewedBy;
   } else if (body.status === "Pending") {
     updateData.status = "Pending";
     updateData.approvedAt = null;
+  } else if (body.status === "Not Approved") {
+    updateData.status = "Not Approved";
+    updateData.approvedAt = null;
+    updateData.reviewedAt = new Date();
+    if (body.reviewedBy) updateData.reviewedBy = body.reviewedBy;
   }
+  if (typeof body.reviewNotes === "string") updateData.reviewNotes = body.reviewNotes;
   const [row] = await db.update(payments).set(updateData).where(eq(payments.id, body.id)).returning();
   return NextResponse.json(row);
 }

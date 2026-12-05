@@ -1,4 +1,4 @@
-import { pgTable, uuid, text, integer, timestamp, date } from "drizzle-orm/pg-core";
+import { pgTable, uuid, text, integer, timestamp, boolean } from "drizzle-orm/pg-core";
 
 export const plots = pgTable("plots", {
   id: uuid("id").defaultRandom().primaryKey(),
@@ -63,6 +63,26 @@ export const payments = pgTable("payments", {
   notes: text("notes").default(""),
   status: text("status").notNull().default("Approved"),
   approvedAt: timestamp("approved_at", { withTimezone: true }),
+  reviewedBy: text("reviewed_by").default(""),
+  reviewNotes: text("review_notes").default(""),
+  reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+  notifiedUnderReviewAt: timestamp("notified_under_review_at", { withTimezone: true }),
+  notifiedConfirmedAt: timestamp("notified_confirmed_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const notifications = pgTable("notifications", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  type: text("type").notNull().default("info"),
+  title: text("title").notNull().default(""),
+  message: text("message").notNull().default(""),
+  paymentId: uuid("payment_id"),
+  tenantId: uuid("tenant_id"),
+  tenantName: text("tenant_name").default(""),
+  plotName: text("plot_name").default(""),
+  houseNo: text("house_no").default(""),
+  phone: text("phone").default(""),
+  read: boolean("read").notNull().default(false),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
@@ -96,3 +116,4 @@ export type Tenant = typeof tenants.$inferSelect;
 export type VacantUnit = typeof vacantUnits.$inferSelect;
 export type Payment = typeof payments.$inferSelect;
 export type Setting = typeof settings.$inferSelect;
+export type Notification = typeof notifications.$inferSelect;
