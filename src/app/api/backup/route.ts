@@ -1,5 +1,5 @@
 import { db } from "@/db";
-import { plots, tenants, payments, settings, vacantUnits } from "@/db/schema";
+import { plots, tenants, payments, settings, vacantUnits, notifications } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { NextRequest, NextResponse } from "next/server";
 import { withApi, jsonError, readJsonBody } from "@/lib/api-utils";
@@ -40,6 +40,7 @@ export const POST = withApi(async (req: NextRequest) => {
   }
 
   // Clear existing (order matters)
+  await db.delete(notifications);
   await db.delete(payments);
   await db.delete(tenants);
   await db.delete(vacantUnits);
@@ -94,6 +95,7 @@ export const POST = withApi(async (req: NextRequest) => {
         notes: pay.notes || "",
         status: pay.status || "Approved",
         approvedAt: pay.approvedAt ? new Date(pay.approvedAt) : null,
+        reviewNote: pay.reviewNote || "",
       }).onConflictDoNothing();
     }
   }
@@ -136,6 +138,7 @@ export const POST = withApi(async (req: NextRequest) => {
 });
 
 export const DELETE = withApi(async () => {
+  await db.delete(notifications);
   await db.delete(payments);
   await db.delete(tenants);
   await db.delete(vacantUnits);

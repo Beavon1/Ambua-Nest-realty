@@ -1,5 +1,5 @@
 import { db } from "@/db";
-import { payments, tenants } from "@/db/schema";
+import { payments, tenants, notifications } from "@/db/schema";
 import { eq, sql } from "drizzle-orm";
 import { NextRequest } from "next/server";
 import { withApi, jsonOk, jsonError, readJsonBody } from "@/lib/api-utils";
@@ -56,7 +56,29 @@ export const POST = withApi(async (req: NextRequest) => {
     notes: body.notes || "",
     status,
     approvedAt: status === "Approved" ? new Date() : null,
+    reviewNote: "",
   }).returning();
+
+  // Caretaker entry → Admin inbox (best-effort; never blocks the save)
+  if (status === "Pending") {
+    try {
+      const fmt = (n: number) => `KSh ${Number(n || 0).toLocaleString("en-KE")}`;
+      await db.insert(notifications).values({
+        type: "payment_pending",
+        title: `⏳ New caretaker entry: ${row.tenantName} • H${row.houseNo} • ${fmt(row.amount)}`,
+        message: `${row.plotName} — ${row.tenantName} (House ${row.houseNo}) paid ${fmt(row.amount)}${row.txnCode ? ` • Code ${row.txnCode}` : ""} for ${row.forMonth}. Awaiting your approval in the ✅ Approvals tab.`,
+        recipientRole: "admin",
+        plotName: row.plotName,
+        houseNo: row.houseNo,
+        tenantName: row.tenantName,
+        phone: row.phone,
+        amount: row.amount,
+        paymentId: row.id,
+        tenantId: row.tenantId,
+        status: "unread",
+      });
+    } catch (e) { console.warn("[payments] notification insert skipped:", (e as any)?.message); }
+  }
   return jsonOk(row, 201);
 });
 
@@ -101,7 +123,8 @@ export const PUT = withApi(async (req: NextRequest) => {
     notes: body.notes || "",
   };
   if (body.status === "Approved") { updateData.status = "Approved"; updateData.approvedAt = new Date(); }
-  else if (body.status === "Pending") { updateData.status = "Pending"; updateData.approvedAt = null; }
+  else if (["Pending", "Under Review", "Not Approved"].includes(body.status)) { updateData.status = body.status; updateData.approvedAt = null; }
+  if (typeof body.reviewNote === "string") updateData.reviewNote = body.reviewNote;
 
   const [row] = await db.update(payments).set(updateData).where(eq(payments.id, body.id)).returning();
   if (!row) return jsonError("Payment not found", 404);

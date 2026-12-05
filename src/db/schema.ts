@@ -61,8 +61,32 @@ export const payments = pgTable("payments", {
   receiptCode: text("receipt_code").notNull().unique(),
   paymentDate: text("payment_date").notNull(),
   notes: text("notes").default(""),
-  status: text("status").notNull().default("Approved"),
+  status: text("status").notNull().default("Approved"), // Pending | Under Review | Approved | Not Approved
   approvedAt: timestamp("approved_at", { withTimezone: true }),
+  reviewNote: text("review_note").default(""),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+/**
+ * In-app notifications: caretaker entries → Admin inbox; approval results → caretaker/plot inbox.
+ * recipientRole: "admin" | "caretaker" | "landlord"
+ * status: "unread" | "read"
+ */
+export const notifications = pgTable("notifications", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  type: text("type").notNull().default("info"), // payment_pending | payment_under_review | payment_approved | payment_not_approved | notice_given | move_out | info
+  title: text("title").notNull().default(""),
+  message: text("message").notNull().default(""),
+  recipientRole: text("recipient_role").notNull().default("admin"),
+  plotName: text("plot_name").default(""),
+  houseNo: text("house_no").default(""),
+  tenantName: text("tenant_name").default(""),
+  phone: text("phone").default(""),
+  amount: integer("amount").default(0),
+  paymentId: uuid("payment_id").references(() => payments.id, { onDelete: "set null" }),
+  tenantId: uuid("tenant_id").references(() => tenants.id, { onDelete: "set null" }),
+  status: text("status").notNull().default("unread"),
+  readAt: timestamp("read_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
@@ -95,4 +119,5 @@ export type Plot = typeof plots.$inferSelect;
 export type Tenant = typeof tenants.$inferSelect;
 export type VacantUnit = typeof vacantUnits.$inferSelect;
 export type Payment = typeof payments.$inferSelect;
+export type Notification = typeof notifications.$inferSelect;
 export type Setting = typeof settings.$inferSelect;
