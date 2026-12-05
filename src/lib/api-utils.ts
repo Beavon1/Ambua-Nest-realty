@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { ensureSchema } from "@/db/migrate";
 
 /**
  * Server-side helpers that guarantee every API response is valid JSON.
@@ -33,21 +34,38 @@ export class ApiError extends Error {
   }
 }
 
+/** Postgres error codes that mean "the database schema is behind the code". */
+const SCHEMA_CODES = new Set(["42703" /* undefined_column */, "42P01" /* undefined_table */]);
+
+function pgCode(err: any): string | undefined {
+  return err?.code || err?.cause?.code || err?.originalError?.code;
+}
+
 /** Translate Postgres / Drizzle errors into friendly messages. */
 function describeDbError(err: any): { message: string; status: number } {
-  const code = err?.code || err?.cause?.code;
+  const code = pgCode(err);
   const detail: string = err?.detail || err?.cause?.detail || "";
-  const msg: string = err?.message || String(err);
+  const msg: string = err?.cause?.message || err?.message || String(err);
+  if (code === "42703") {
+    const col = /column "?([\w.]+)"? does not exist/i.exec(msg)?.[1] || "";
+    return { message: `Database schema is out of date${col ? ` (missing column ${col})` : ""}. Auto-repair ran — please retry. If it persists, POST /api/migrate or run drizzle/migrations/0001_ensure_schema.sql.`, status: 503 };
+  }
+  if (code === "42P01") return { message: "Database table missing. Auto-repair ran — please retry, or POST /api/migrate.", status: 503 };
   if (code === "23505") {
     if (/receipt_code/i.test(detail + msg)) return { message: "Receipt code already exists — generate a new one.", status: 409 };
     if (/txn_code/i.test(detail + msg)) return { message: "Transaction code already used.", status: 409 };
     if (/plots_name/i.test(detail + msg)) return { message: "A plot with that name already exists.", status: 409 };
     return { message: "Duplicate record: " + (detail || msg), status: 409 };
   }
+  if (code === "23502") return { message: "A required field is missing: " + (/column "(\w+)"/.exec(msg)?.[1] || msg), status: 400 };
   if (code === "23503") return { message: "Related record not found (foreign key). Refresh and try again.", status: 409 };
   if (code === "22P02") return { message: "Invalid value format (e.g. bad ID). Refresh and try again.", status: 400 };
-  if (code === "ECONNREFUSED" || code === "ETIMEDOUT" || /connect|ECONNRESET/i.test(msg)) return { message: "Database connection failed. Entry kept locally — will retry when online.", status: 503 };
-  return { message: msg || "Unexpected server error", status: 500 };
+  if (code === "ECONNREFUSED" || code === "ETIMEDOUT" || code === "ENOTFOUND" || /connect|ECONNRESET|terminated/i.test(msg)) {
+    return { message: "Database connection failed. Entry kept locally — will retry when online.", status: 503 };
+  }
+  // Drizzle wraps as "Failed query: select ... " — keep the underlying cause only
+  const clean = msg.replace(/^Failed query:[\s\S]*?(?=\n|$)/i, "").trim() || msg;
+  return { message: clean || "Unexpected server error", status: 500 };
 }
 
 type Handler = (req: NextRequest, ctx?: any) => Promise<Response> | Response;
@@ -55,17 +73,54 @@ type Handler = (req: NextRequest, ctx?: any) => Promise<Response> | Response;
 /**
  * Wrap a route handler so ANY thrown error becomes a JSON error response
  * (instead of Next.js returning an HTML 500 page or an empty body).
+ *
+ * Also guards the schema: runs the idempotent migration once per process
+ * before the first query, and if a query still fails with "undefined column /
+ * table", forces a re-run and retries the handler ONE time.
  */
 export function withApi(handler: Handler): Handler {
   return async (req, ctx) => {
+    // Non-fatal: if the guard itself fails (e.g. DB down) the handler's own error is reported below.
+    try { await ensureSchema(); } catch { /* ignore */ }
+
+    // Body may only be read once — buffer it so a retry can re-read it.
+    let bufferedReq = req;
     try {
-      const res = await handler(req, ctx);
-      return res;
+      if (req.method !== "GET" && req.method !== "HEAD" && req.body) {
+        const text = await req.text();
+        bufferedReq = new NextRequest(req.url, { method: req.method, headers: req.headers, body: text });
+        (bufferedReq as any).__rawBody = text;
+      }
+    } catch { bufferedReq = req; }
+
+    const run = () => {
+      const raw = (bufferedReq as any).__rawBody;
+      const fresh = raw !== undefined ? new NextRequest(bufferedReq.url, { method: bufferedReq.method, headers: bufferedReq.headers, body: raw }) : bufferedReq;
+      return handler(fresh, ctx);
+    };
+
+    try {
+      return await run();
     } catch (err: any) {
       if (err instanceof ApiError) return jsonError(err.message, err.status);
+      if (SCHEMA_CODES.has(pgCode(err) || "")) {
+        console.warn(`[api] schema drift detected on ${req.method} ${new URL(req.url).pathname} — repairing and retrying`);
+        const rep = await ensureSchema(true);
+        if (rep.ok) {
+          try {
+            return await run();
+          } catch (err2: any) {
+            if (err2 instanceof ApiError) return jsonError(err2.message, err2.status);
+            const { message, status } = describeDbError(err2);
+            console.error(`[api] retry failed:`, err2);
+            return jsonError(message, status, { schemaRepair: "ran", pgCode: pgCode(err2) });
+          }
+        }
+        return jsonError(`Database schema is out of date and auto-repair failed: ${rep.error}. Run drizzle/migrations/0001_ensure_schema.sql on the database.`, 503, { schemaRepair: "failed" });
+      }
       const { message, status } = describeDbError(err);
       console.error(`[api] ${req.method} ${new URL(req.url).pathname} failed:`, err);
-      return jsonError(message, status);
+      return jsonError(message, status, { pgCode: pgCode(err) });
     }
   };
 }

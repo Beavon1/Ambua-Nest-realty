@@ -1,0 +1,118 @@
+-- Ambua Nest Realty — idempotent schema migration
+-- Safe to run multiple times. Run with:
+--   psql "$DATABASE_URL" -f drizzle/migrations/0001_ensure_schema.sql
+-- (or paste into the Render Postgres shell / any SQL console)
+
+BEGIN;
+
+CREATE TABLE IF NOT EXISTS "plots" (
+    "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    "name" text NOT NULL UNIQUE,
+    "location" text DEFAULT 'Eldoret',
+    "created_at" timestamptz NOT NULL DEFAULT now()
+  );
+ALTER TABLE "plots" ADD COLUMN IF NOT EXISTS "landlord_bank" text DEFAULT 'Equity Bank';
+ALTER TABLE "plots" ADD COLUMN IF NOT EXISTS "landlord_paybill" text DEFAULT '247247';
+ALTER TABLE "plots" ADD COLUMN IF NOT EXISTS "landlord_account" text DEFAULT '407352';
+ALTER TABLE "plots" ADD COLUMN IF NOT EXISTS "landlord_name" text DEFAULT 'Beavon Atambo';
+ALTER TABLE "plots" ADD COLUMN IF NOT EXISTS "management_fee_percent" integer DEFAULT 10;
+ALTER TABLE "plots" ADD COLUMN IF NOT EXISTS "caretaker_pin" text DEFAULT '1234';
+CREATE TABLE IF NOT EXISTS "tenants" (
+    "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    "plot_id" uuid REFERENCES "plots"("id") ON DELETE SET NULL,
+    "plot_name" text NOT NULL,
+    "house_no" text NOT NULL,
+    "full_name" text NOT NULL,
+    "phone" text NOT NULL DEFAULT '',
+    "monthly_rent" integer NOT NULL DEFAULT 0,
+    "security_deposit" integer NOT NULL DEFAULT 0,
+    "move_in_date" text DEFAULT '',
+    "status" text NOT NULL DEFAULT 'Active',
+    "created_at" timestamptz NOT NULL DEFAULT now(),
+    "updated_at" timestamptz NOT NULL DEFAULT now()
+  );
+ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "notice_date" text DEFAULT '';
+ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "expected_move_out" text DEFAULT '';
+ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "notice_notes" text DEFAULT '';
+ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "rent_due_day" integer NOT NULL DEFAULT 5;
+ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "electricity_bill" integer NOT NULL DEFAULT 0;
+ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "water_bill" integer NOT NULL DEFAULT 0;
+ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "penalty_amount" integer NOT NULL DEFAULT 0;
+ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "updated_at" timestamptz NOT NULL DEFAULT now();
+CREATE TABLE IF NOT EXISTS "vacant_units" (
+    "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    "plot_name" text NOT NULL,
+    "house_no" text NOT NULL,
+    "unit_type" text NOT NULL DEFAULT 'House',
+    "monthly_rent" integer NOT NULL DEFAULT 0,
+    "status" text NOT NULL DEFAULT 'Ready to Let',
+    "notes" text DEFAULT '',
+    "created_at" timestamptz NOT NULL DEFAULT now(),
+    "updated_at" timestamptz NOT NULL DEFAULT now()
+  );
+CREATE TABLE IF NOT EXISTS "payments" (
+    "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    "tenant_id" uuid REFERENCES "tenants"("id") ON DELETE SET NULL,
+    "plot_name" text NOT NULL DEFAULT '',
+    "house_no" text NOT NULL DEFAULT '',
+    "tenant_name" text NOT NULL DEFAULT '',
+    "phone" text NOT NULL DEFAULT '',
+    "amount" integer NOT NULL DEFAULT 0,
+    "for_month" text NOT NULL,
+    "channel" text NOT NULL DEFAULT 'M-Pesa Paybill',
+    "txn_code" text DEFAULT '',
+    "receipt_code" text NOT NULL UNIQUE,
+    "payment_date" text NOT NULL,
+    "notes" text DEFAULT '',
+    "created_at" timestamptz NOT NULL DEFAULT now()
+  );
+ALTER TABLE "payments" ADD COLUMN IF NOT EXISTS "payment_date" text NOT NULL DEFAULT '';
+ALTER TABLE "payments" ADD COLUMN IF NOT EXISTS "notes" text DEFAULT '';
+ALTER TABLE "payments" ADD COLUMN IF NOT EXISTS "status" text NOT NULL DEFAULT 'Approved';
+ALTER TABLE "payments" ADD COLUMN IF NOT EXISTS "approved_at" timestamptz;
+ALTER TABLE "payments" ADD COLUMN IF NOT EXISTS "review_note" text DEFAULT '';
+UPDATE "payments" SET "approved_at" = COALESCE("approved_at", "created_at") WHERE "status" = 'Approved' AND "approved_at" IS NULL;
+CREATE TABLE IF NOT EXISTS "notifications" (
+    "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    "type" text NOT NULL DEFAULT 'info',
+    "title" text NOT NULL DEFAULT '',
+    "message" text NOT NULL DEFAULT '',
+    "recipient_role" text NOT NULL DEFAULT 'admin',
+    "plot_name" text DEFAULT '',
+    "house_no" text DEFAULT '',
+    "tenant_name" text DEFAULT '',
+    "phone" text DEFAULT '',
+    "amount" integer DEFAULT 0,
+    "payment_id" uuid REFERENCES "payments"("id") ON DELETE SET NULL,
+    "tenant_id" uuid REFERENCES "tenants"("id") ON DELETE SET NULL,
+    "status" text NOT NULL DEFAULT 'unread',
+    "read_at" timestamptz,
+    "created_at" timestamptz NOT NULL DEFAULT now()
+  );
+CREATE TABLE IF NOT EXISTS "settings" (
+    "id" integer PRIMARY KEY DEFAULT 1,
+    "agency_name" text NOT NULL DEFAULT 'Ambua Nest Realty Property Management',
+    "manager_name" text NOT NULL DEFAULT 'Beavon Atambo',
+    "phone" text NOT NULL DEFAULT '0722712935',
+    "location" text NOT NULL DEFAULT 'Eldoret House Finder',
+    "updated_at" timestamptz NOT NULL DEFAULT now()
+  );
+ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "message_template" text DEFAULT '';
+ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "reminder_template" text DEFAULT '';
+ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "paybill_bank" text DEFAULT 'HFCB';
+ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "paybill_number" text DEFAULT '100400';
+ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "paybill_account" text DEFAULT 'Benom';
+ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "paybill_name" text DEFAULT 'Benom Enterprises';
+ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "landlord_bank" text DEFAULT 'Equity Bank';
+ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "landlord_paybill" text DEFAULT '247247';
+ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "landlord_account" text DEFAULT '407352';
+ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "landlord_name" text DEFAULT 'Beavon Atambo';
+ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "management_fee_percent" integer DEFAULT 10;
+ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "caretaker_pin" text DEFAULT '1234';
+ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "admin_pin" text DEFAULT '1234';
+ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "landlord_pin" text DEFAULT '1234';
+ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "logo_data" text DEFAULT '';
+ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "stamp_data" text DEFAULT '';
+INSERT INTO "settings" ("id") VALUES (1) ON CONFLICT ("id") DO NOTHING;
+
+COMMIT;
