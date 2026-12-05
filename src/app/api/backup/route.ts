@@ -1,16 +1,18 @@
 import { db } from "@/db";
-import { plots, tenants, payments, settings, vacantUnits, notifications } from "@/db/schema";
+import { plots, tenants, payments, settings, vacantUnits } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { NextRequest, NextResponse } from "next/server";
+import { withApi, jsonError, readJsonBody } from "@/lib/api-utils";
 
-export async function GET() {
-  const [p, t, pay, s, v, n] = await Promise.all([
+export const dynamic = "force-dynamic";
+
+export const GET = withApi(async () => {
+  const [p, t, pay, s, v] = await Promise.all([
     db.select().from(plots),
     db.select().from(tenants),
     db.select().from(payments),
     db.select().from(settings),
     db.select().from(vacantUnits),
-    db.select().from(notifications),
   ]);
   const data = {
     exportedAt: new Date().toISOString(),
@@ -19,7 +21,6 @@ export async function GET() {
     tenants: t,
     payments: pay,
     vacantUnits: v,
-    notifications: n,
     settings: s[0] || null,
   };
   return new NextResponse(JSON.stringify(data, null, 2), {
@@ -28,14 +29,14 @@ export async function GET() {
       "Content-Disposition": `attachment; filename="ambua-nest-rent-backup-${new Date().toISOString().slice(0,10)}.json"`,
     },
   });
-}
+});
 
-export async function POST(req: NextRequest) {
-  const body = await req.json();
+export const POST = withApi(async (req: NextRequest) => {
+  const body = await readJsonBody(req);
   // body can be { plots, tenants, payments, settings } or { data: {...} }
   const data = body.data || body;
   if (!data || (!data.tenants && !data.payments)) {
-    return NextResponse.json({ error: "Invalid backup file" }, { status: 400 });
+    return jsonError("Invalid backup file — expected tenants/payments arrays", 400);
   }
 
   // Clear existing (order matters)
@@ -93,19 +94,7 @@ export async function POST(req: NextRequest) {
         notes: pay.notes || "",
         status: pay.status || "Approved",
         approvedAt: pay.approvedAt ? new Date(pay.approvedAt) : null,
-        reviewedBy: pay.reviewedBy || "",
-        reviewNotes: pay.reviewNotes || "",
-        reviewedAt: pay.reviewedAt ? new Date(pay.reviewedAt) : null,
-        notifiedUnderReviewAt: pay.notifiedUnderReviewAt ? new Date(pay.notifiedUnderReviewAt) : null,
-        notifiedConfirmedAt: pay.notifiedConfirmedAt ? new Date(pay.notifiedConfirmedAt) : null,
       }).onConflictDoNothing();
-    }
-  }
-  // Restore notifications
-  if (data.notifications?.length) {
-    await db.delete(notifications);
-    for (const nt of data.notifications) {
-      await db.insert(notifications).values({ id: nt.id, type: nt.type || "info", title: nt.title || "", message: nt.message || "", paymentId: nt.paymentId || null, tenantId: nt.tenantId || null, tenantName: nt.tenantName || "", plotName: nt.plotName || "", houseNo: nt.houseNo || "", phone: nt.phone || "", read: !!nt.read }).onConflictDoNothing();
     }
   }
   // Restore vacant units
@@ -143,13 +132,13 @@ export async function POST(req: NextRequest) {
       await db.insert(settings).values({ id: 1, agencyName: data.settings.agencyName, managerName: data.settings.managerName, phone: data.settings.phone, location: data.settings.location, messageTemplate: data.settings.messageTemplate || "", reminderTemplate: data.settings.reminderTemplate || "", paybillBank: data.settings.paybillBank || "HFCB", paybillNumber: data.settings.paybillNumber || "100400", paybillAccount: data.settings.paybillAccount || "Benom", paybillName: data.settings.paybillName || "Benom Enterprises", landlordBank: data.settings.landlordBank || "Equity Bank", landlordPaybill: data.settings.landlordPaybill || "247247", landlordAccount: data.settings.landlordAccount || "407352", landlordName: data.settings.landlordName || "Beavon Atambo", managementFeePercent: data.settings.managementFeePercent ?? 10, caretakerPin: data.settings.caretakerPin || "1234", adminPin: data.settings.adminPin || "1234", landlordPin: data.settings.landlordPin || "1234", logoData: data.settings.logoData || "", stampData: data.settings.stampData || "" });
     }
   }
-  return NextResponse.json({ ok: true, restored: { plots: data.plots?.length || 0, tenants: data.tenants?.length || 0, payments: data.payments?.length || 0 } });
-}
+  return NextResponse.json({ ok: true, restored: { plots: data.plots?.length || 0, tenants: data.tenants?.length || 0, payments: data.payments?.length || 0, vacantUnits: data.vacantUnits?.length || 0 } });
+});
 
-export async function DELETE() {
+export const DELETE = withApi(async () => {
   await db.delete(payments);
   await db.delete(tenants);
   await db.delete(vacantUnits);
   await db.delete(plots);
   return NextResponse.json({ ok: true });
-}
+});

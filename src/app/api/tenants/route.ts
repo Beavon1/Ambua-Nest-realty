@@ -1,15 +1,18 @@
 import { db } from "@/db";
 import { tenants, plots } from "@/db/schema";
-import { eq, sql } from "drizzle-orm";
-import { NextRequest, NextResponse } from "next/server";
+import { eq } from "drizzle-orm";
+import { NextRequest } from "next/server";
+import { withApi, jsonOk, jsonError, readJsonBody } from "@/lib/api-utils";
 
-export async function GET() {
+export const dynamic = "force-dynamic";
+
+export const GET = withApi(async () => {
   const rows = await db.select().from(tenants).orderBy(tenants.plotName, tenants.houseNo);
-  return NextResponse.json(rows);
-}
+  return jsonOk(rows);
+});
 
 async function ensurePlot(plotName: string) {
-  const name = plotName.trim();
+  const name = (plotName || "").trim();
   if (!name) return null;
   const existing = await db.select().from(plots).where(eq(plots.name, name));
   if (existing.length) return existing[0];
@@ -17,66 +20,60 @@ async function ensurePlot(plotName: string) {
   return row;
 }
 
-export async function POST(req: NextRequest) {
-  const body = await req.json();
+function tenantValues(body: any, plotId: string | null) {
+  return {
+    plotId,
+    plotName: String(body.plotName || "").trim(),
+    houseNo: String(body.houseNo || "").trim(),
+    fullName: String(body.fullName || "").trim(),
+    phone: body.phone || "",
+    monthlyRent: Number(body.monthlyRent) || 0,
+    securityDeposit: Number(body.securityDeposit) || 0,
+    moveInDate: body.moveInDate || "",
+    status: body.status || "Active",
+    rentDueDay: Math.min(28, Math.max(1, Number(body.rentDueDay) || 5)),
+    electricityBill: Number(body.electricityBill) || 0,
+    waterBill: Number(body.waterBill) || 0,
+    penaltyAmount: Number(body.penaltyAmount) || 0,
+    noticeDate: body.noticeDate || "",
+    expectedMoveOut: body.expectedMoveOut || "",
+    noticeNotes: body.noticeNotes || "",
+  };
+}
+
+export const POST = withApi(async (req: NextRequest) => {
+  const body = await readJsonBody(req);
   if (!body.plotName || !body.houseNo || !body.fullName) {
-    return NextResponse.json({ error: "Plot, House No and Full Name required" }, { status: 400 });
+    return jsonError("Plot, House No and Full Name required", 400);
   }
   const plot = await ensurePlot(body.plotName);
-  const dueDay = Math.min(28, Math.max(1, Number(body.rentDueDay) || 5));
-  const [row] = await db.insert(tenants).values({
-    plotId: plot?.id || null,
-    plotName: body.plotName.trim(),
-    houseNo: String(body.houseNo).trim(),
-    fullName: body.fullName.trim(),
-    phone: body.phone || "",
-    monthlyRent: Number(body.monthlyRent) || 0,
-    securityDeposit: Number(body.securityDeposit) || 0,
-    moveInDate: body.moveInDate || "",
-    status: body.status || "Active",
-    rentDueDay: dueDay,
-    electricityBill: Number(body.electricityBill) || 0,
-    waterBill: Number(body.waterBill) || 0,
-    penaltyAmount: Number(body.penaltyAmount) || 0,
-    noticeDate: body.noticeDate || "",
-    expectedMoveOut: body.expectedMoveOut || "",
-    noticeNotes: body.noticeNotes || "",
-  }).returning();
-  return NextResponse.json(row, { status: 201 });
-}
+  const [row] = await db.insert(tenants).values(tenantValues(body, plot?.id || null)).returning();
+  return jsonOk(row, 201);
+});
 
-export async function PUT(req: NextRequest) {
-  const body = await req.json();
-  if (!body.id) return NextResponse.json({ error: "id required" }, { status: 400 });
-  const plot = body.plotName ? await ensurePlot(body.plotName) : null;
-  const dueDay = Math.min(28, Math.max(1, Number(body.rentDueDay) || 5));
-  const [row] = await db.update(tenants).set({
-    plotId: plot?.id || body.plotId || null,
-    plotName: body.plotName,
-    houseNo: String(body.houseNo),
-    fullName: body.fullName,
-    phone: body.phone || "",
-    monthlyRent: Number(body.monthlyRent) || 0,
-    securityDeposit: Number(body.securityDeposit) || 0,
-    moveInDate: body.moveInDate || "",
-    status: body.status || "Active",
-    rentDueDay: dueDay,
-    electricityBill: Number(body.electricityBill) || 0,
-    waterBill: Number(body.waterBill) || 0,
-    penaltyAmount: Number(body.penaltyAmount) || 0,
-    noticeDate: body.noticeDate || "",
-    expectedMoveOut: body.expectedMoveOut || "",
-    noticeNotes: body.noticeNotes || "",
-    updatedAt: new Date(),
-  }).where(eq(tenants.id, body.id)).returning();
-  return NextResponse.json(row);
-}
+export const PUT = withApi(async (req: NextRequest) => {
+  const body = await readJsonBody(req);
+  if (!body.id) return jsonError("id required", 400);
+  if (String(body.id).startsWith("temp-")) return jsonError("Tenant not yet synced to cloud — sync first", 409);
+  if (!body.plotName || !body.houseNo || !body.fullName) {
+    return jsonError("Plot, House No and Full Name required", 400);
+  }
+  const plot = await ensurePlot(body.plotName);
+  const [row] = await db
+    .update(tenants)
+    .set({ ...tenantValues(body, plot?.id || body.plotId || null), updatedAt: new Date() })
+    .where(eq(tenants.id, body.id))
+    .returning();
+  if (!row) return jsonError("Tenant not found", 404);
+  return jsonOk(row);
+});
 
-export async function DELETE(req: NextRequest) {
+export const DELETE = withApi(async (req: NextRequest) => {
   const { searchParams } = new URL(req.url);
   const id = searchParams.get("id");
-  if (!id) return NextResponse.json({ error: "id required" }, { status: 400 });
+  if (!id) return jsonError("id required", 400);
+  if (id.startsWith("temp-")) return jsonOk({ ok: true, skipped: "temp id" });
   // Keep payment history: payments.tenantId set null via FK, snapshot fields remain
   await db.delete(tenants).where(eq(tenants.id, id));
-  return NextResponse.json({ ok: true });
-}
+  return jsonOk({ ok: true });
+});

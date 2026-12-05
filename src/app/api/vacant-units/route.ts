@@ -1,12 +1,15 @@
 import { db } from "@/db";
 import { vacantUnits, plots } from "@/db/schema";
-import { eq, sql } from "drizzle-orm";
-import { NextRequest, NextResponse } from "next/server";
+import { eq } from "drizzle-orm";
+import { NextRequest } from "next/server";
+import { withApi, jsonOk, jsonError, readJsonBody } from "@/lib/api-utils";
 
-export async function GET() {
+export const dynamic = "force-dynamic";
+
+export const GET = withApi(async () => {
   const rows = await db.select().from(vacantUnits).orderBy(vacantUnits.plotName, vacantUnits.houseNo);
-  return NextResponse.json(rows);
-}
+  return jsonOk(rows);
+});
 
 async function ensurePlot(plotName: string) {
   const name = (plotName || "").trim();
@@ -17,41 +20,39 @@ async function ensurePlot(plotName: string) {
   return row;
 }
 
-export async function POST(req: NextRequest) {
-  const body = await req.json();
-  if (!body.plotName || !body.houseNo) return NextResponse.json({ error: "Plot and House/Unit Code required" }, { status: 400 });
-  await ensurePlot(body.plotName);
-  const [row] = await db.insert(vacantUnits).values({
-    plotName: body.plotName.trim(),
-    houseNo: String(body.houseNo).trim(),
+function values(body: any) {
+  return {
+    plotName: String(body.plotName || "").trim(),
+    houseNo: String(body.houseNo || "").trim(),
     unitType: body.unitType || "House",
     monthlyRent: Number(body.monthlyRent) || 0,
     status: body.status || "Ready to Let",
     notes: body.notes || "",
-  }).returning();
-  return NextResponse.json(row, { status: 201 });
+  };
 }
 
-export async function PUT(req: NextRequest) {
-  const body = await req.json();
-  if (!body.id) return NextResponse.json({ error: "id required" }, { status: 400 });
+export const POST = withApi(async (req: NextRequest) => {
+  const body = await readJsonBody(req);
+  if (!body.plotName || !body.houseNo) return jsonError("Plot and House/Unit Code required", 400);
   await ensurePlot(body.plotName);
-  const [row] = await db.update(vacantUnits).set({
-    plotName: body.plotName.trim(),
-    houseNo: String(body.houseNo).trim(),
-    unitType: body.unitType || "House",
-    monthlyRent: Number(body.monthlyRent) || 0,
-    status: body.status || "Ready to Let",
-    notes: body.notes || "",
-    updatedAt: new Date(),
-  }).where(eq(vacantUnits.id, body.id)).returning();
-  return NextResponse.json(row);
-}
+  const [row] = await db.insert(vacantUnits).values(values(body)).returning();
+  return jsonOk(row, 201);
+});
 
-export async function DELETE(req: NextRequest) {
+export const PUT = withApi(async (req: NextRequest) => {
+  const body = await readJsonBody(req);
+  if (!body.id) return jsonError("id required", 400);
+  if (!body.plotName || !body.houseNo) return jsonError("Plot and House/Unit Code required", 400);
+  await ensurePlot(body.plotName);
+  const [row] = await db.update(vacantUnits).set({ ...values(body), updatedAt: new Date() }).where(eq(vacantUnits.id, body.id)).returning();
+  if (!row) return jsonError("Vacant unit not found", 404);
+  return jsonOk(row);
+});
+
+export const DELETE = withApi(async (req: NextRequest) => {
   const { searchParams } = new URL(req.url);
   const id = searchParams.get("id");
-  if (!id) return NextResponse.json({ error: "id required" }, { status: 400 });
+  if (!id) return jsonError("id required", 400);
   await db.delete(vacantUnits).where(eq(vacantUnits.id, id));
-  return NextResponse.json({ ok: true });
-}
+  return jsonOk({ ok: true });
+});

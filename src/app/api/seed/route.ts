@@ -1,8 +1,11 @@
 import { db } from "@/db";
 import { plots, tenants, payments } from "@/db/schema";
 import { NextResponse } from "next/server";
+import { withApi } from "@/lib/api-utils";
 
-export async function POST() {
+export const dynamic = "force-dynamic";
+
+export const POST = withApi(async () => {
   const now = new Date();
   const yyyy = now.getFullYear();
   const mm = String(now.getMonth() + 1).padStart(2, "0");
@@ -81,4 +84,4 @@ export async function POST() {
   }
 
   return NextResponse.json({ ok: true, plots: demoPlots.length, tenants: demoTenants.length, payments: demoPayments.length });
-}
+});

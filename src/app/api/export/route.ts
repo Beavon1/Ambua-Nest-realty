@@ -1,6 +1,9 @@
 import { db } from "@/db";
 import { tenants, payments } from "@/db/schema";
 import { NextRequest, NextResponse } from "next/server";
+import { withApi, jsonError } from "@/lib/api-utils";
+
+export const dynamic = "force-dynamic";
 
 function toCSV(headers: string[], rows: any[][]) {
   const esc = (v: any) => {
@@ -11,7 +14,7 @@ function toCSV(headers: string[], rows: any[][]) {
   return [headers.join(","), ...rows.map(r => r.map(esc).join(","))].join("\n");
 }
 
-export async function GET(req: NextRequest) {
+export const GET = withApi(async (req: NextRequest) => {
   const { searchParams } = new URL(req.url);
   const type = searchParams.get("type") || "payments";
   const date = new Date().toISOString().slice(0, 10);
@@ -71,5 +74,5 @@ export async function GET(req: NextRequest) {
     });
   }
 
-  return NextResponse.json({ error: "type must be payments|tenants|summary" }, { status: 400 });
-}
+  return jsonError("type must be payments|tenants|codes|summary", 400);
+});

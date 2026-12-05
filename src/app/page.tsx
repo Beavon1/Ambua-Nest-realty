@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { apiFetch, apiGet, apiPost, apiPut, apiDelete } from "@/lib/safe-fetch";
 
 /* ---------- Types ---------- */
 type Plot = { id: string; name: string; location?: string; landlordBank?: string; landlordPaybill?: string; landlordAccount?: string; landlordName?: string; managementFeePercent?: number; caretakerPin?: string };
@@ -46,15 +47,12 @@ type Payment = {
   receiptCode: string;
   paymentDate: string;
   notes: string;
-  status: string; // "Pending" (= Pending / Under Review) | "Approved" | "Not Approved"
+  status: string;
   approvedAt?: string | null;
-  reviewedBy?: string | null;
-  reviewNotes?: string | null;
-  reviewedAt?: string | null;
-  notifiedUnderReviewAt?: string | null;
-  notifiedConfirmedAt?: string | null;
+  /** client-only: "pending" while a cloud sync is outstanding, "failed" if last attempt errored */
+  syncState?: "pending" | "failed";
+  syncError?: string;
 };
-type AppNotification = { id: string; type: string; title: string; message: string; paymentId?: string | null; tenantId?: string | null; tenantName?: string; plotName?: string; houseNo?: string; phone?: string; read: boolean; createdAt: string };
 type Settings = { agencyName: string; managerName: string; phone: string; location: string; messageTemplate?: string; reminderTemplate?: string; paybillBank?: string; paybillNumber?: string; paybillAccount?: string; paybillName?: string; landlordBank?: string; landlordPaybill?: string; landlordAccount?: string; landlordName?: string; managementFeePercent?: number; caretakerPin?: string; adminPin?: string; landlordPin?: string; logoData?: string; stampData?: string };
 
 const DEFAULT_TEMPLATE = `Hello {tenantName}, thank you for your rent payment! 🏠
@@ -143,20 +141,6 @@ function last9(phone: string) {
   const d = (phone || "").replace(/\D/g, "");
   return d.slice(-9);
 }
-/** Kenyan phone -> wa.me format: 07XXXXXXXX / 01XXXXXXXX / +2547... / 2547... / 7XXXXXXXX -> 2547XXXXXXXX (digits only) */
-function normalizeKePhone(phone: string): string {
-  let d = (phone || "").replace(/[\s+\-()]/g, "").replace(/\D/g, "");
-  if (!d) return "";
-  if (d.startsWith("254")) return d;
-  if (d.startsWith("0")) return "254" + d.slice(1);
-  if (d.length === 9 && (d.startsWith("7") || d.startsWith("1"))) return "254" + d;
-  return d;
-}
-const PAYMENT_STATUS_LABEL: Record<string, string> = { Pending: "Pending / Under Review", Approved: "Approved / Confirmed", "Not Approved": "Not Approved" };
-function statusLabel(st: string) { return PAYMENT_STATUS_LABEL[st] || st; }
-function isPendingStatus(st?: string) { return !st || st === "Pending" || st === "Pending / Under Review"; }
-function isApprovedStatus(st?: string) { return st === "Approved" || st === "Confirmed"; }
-function isRejectedStatus(st?: string) { return st === "Not Approved"; }
 
 export default function Home() {
   const [plots, setPlots] = useState<Plot[]>([]);
@@ -186,12 +170,6 @@ export default function Home() {
   });
 
   const [vacantUnits, setVacantUnits] = useState<VacantUnit[]>([]);
-  const [notifications, setNotifications] = useState<AppNotification[]>([]);
-  const [showNotifs, setShowNotifs] = useState(false);
-  const [lastApproved, setLastApproved] = useState<Payment[]>([]);
-  const [lastCaretakerEntry, setLastCaretakerEntry] = useState<Payment | null>(null);
-  const [reviewTarget, setReviewTarget] = useState<{ payment: Payment; action: "approve" | "reject" } | null>(null);
-  const [reviewNotesInput, setReviewNotesInput] = useState("");
   // Brand assets: uploaded Base64 overrides, else bundled defaults
   const logoSrc = settings.logoData || "/brand/logo.png";
   const stampSrc = settings.stampData || "/brand/stamp.png";
@@ -253,6 +231,7 @@ export default function Home() {
   const [unlockedCaretakers, setUnlockedCaretakers] = useState<Record<string, boolean>>({});
   const [pinInput, setPinInput] = useState("");
   const [pinPlot, setPinPlot] = useState<string | null>(null);
+  const [caretakerSyncing, setCaretakerSyncing] = useState(false);
 
   // Role access (direct links) + startup PIN lock
   const [roleMode, setRoleMode] = useState<{ type: "admin" | "caretaker" | "landlord"; plot?: string }>({ type: "admin" });
@@ -313,109 +292,25 @@ export default function Home() {
     const next = { ...settings, [kind]: dataUrl };
     setSettings(next);
     setSForm(next);
-    try {
-      await fetch("/api/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(next) });
-      showToast(kind === "logoData" ? "Logo saved — applied everywhere" : "Stamp saved");
-    } catch { showToast("Saved locally — will sync online"); }
+    const r = await apiPut("/api/settings", next);
+    if (r.ok) showToast(kind === "logoData" ? "✓ Logo saved — applied everywhere" : "✓ Stamp saved");
+    else if (r.status === 413 || /too large|payload/i.test(r.error || "")) showToast("❌ Image too large for cloud — try a smaller file (under ~1MB). Kept locally.");
+    else showToast(r.networkError ? "📱 Saved locally — cloud sync when online" : `⚠️ Cloud save failed: ${r.error}`);
   }
 
-  /* ---------- Two-stage review + WhatsApp (manual one-tap only) ---------- */
-  const reviewerName = roleMode.type === "landlord" ? "Landlord" : (settings.managerName || "Admin");
-
-  async function loadNotifications() {
-    try { const r = await fetch("/api/notifications"); if (r.ok) setNotifications(await r.json()); } catch {}
-  }
-  async function markNotifRead(id?: string) {
-    try { await fetch("/api/notifications", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(id ? { id } : { all: true }) }); } catch {}
-    setNotifications(prev => prev.map(n => (!id || n.id === id) ? { ...n, read: true } : n));
-  }
-  async function clearNotifications() {
-    if (!confirm("Clear all notifications?")) return;
-    try { await fetch("/api/notifications", { method: "DELETE" }); } catch {}
-    setNotifications([]);
-  }
-
-  /** Stage 2 / status change. action: approve | reject | pending */
-  async function reviewPayment(id: string, action: "approve" | "reject" | "pending", notes = "") {
-    const target = payments.find(p => p.id === id);
-    try {
-      const res = await fetch("/api/payments/approve", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, action, reviewedBy: reviewerName, reviewNotes: notes }) });
-      if (!res.ok) { showToast("Failed to update status"); return; }
-      const data: Payment = await res.json();
-      setPayments(prev => prev.map(p => p.id === id ? data : p));
-      if (action === "approve") { setLastApproved(prev => [data, ...prev.filter(x => x.id !== data.id)].slice(0, 20)); showToast(`✓ Approved — tap "Send Confirmation (WhatsApp)" to notify ${data.tenantName}`); }
-      else if (action === "reject") showToast("Marked Not Approved — no confirmation receipt will be sent");
-      else showToast("Moved back to Pending / Under Review");
-      loadNotifications();
-    } catch {
-      const nowIso = new Date().toISOString();
-      setPayments(prev => prev.map(p => p.id === id ? { ...p, status: action === "approve" ? "Approved" : action === "reject" ? "Not Approved" : "Pending", approvedAt: action === "approve" ? nowIso : null, reviewedAt: action === "pending" ? null : nowIso, reviewedBy: action === "pending" ? "" : reviewerName, reviewNotes: notes } : p));
-      if (action === "approve" && target) setLastApproved(prev => [{ ...target, status: "Approved", approvedAt: nowIso }, ...prev].slice(0, 20));
-      showToast("Saved offline — will sync when online");
+  async function approvePayment(id: string, approve: boolean) {
+    if (String(id).startsWith("temp-")) { showToast("⏳ This entry hasn't synced to the cloud yet — tap Sync Now first, then approve"); return; }
+    const r = await apiPost<Payment>("/api/payments/approve", { id, action: approve ? "approve" : "pending" });
+    if (r.ok && r.data) {
+      setPayments(prev => prev.map(p => p.id === id ? r.data! : p));
+      showToast(approve ? "✓ Payment approved — stamp applied" : "Payment marked Pending");
+    } else if (r.networkError) {
+      // offline fallback
+      setPayments(prev => prev.map(p => p.id === id ? { ...p, status: approve ? "Approved" : "Pending", approvedAt: approve ? new Date().toISOString() : null } : p));
+      showToast(approve ? "Approved offline — will sync" : "Marked Pending offline");
+    } else {
+      showToast(`❌ Could not update status: ${r.error}`);
     }
-  }
-  // Backward-compatible wrapper used across the UI
-  async function approvePayment(id: string, approve: boolean) { return reviewPayment(id, approve ? "approve" : "pending"); }
-
-  /** Landlord: Confirm & Approve All Payments Received (batch) */
-  async function batchApprove(items: Payment[], notes = "") {
-    const ids = items.filter(p => isPendingStatus(p.status)).map(p => p.id);
-    if (!ids.length) { showToast("No pending payments to approve"); return; }
-    if (!confirm(`Confirm & approve ${ids.length} payment(s) as received? Reviewed by: ${reviewerName}`)) return;
-    try {
-      const res = await fetch("/api/payments/approve", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "batch_approve", ids, reviewedBy: reviewerName, reviewNotes: notes }) });
-      if (!res.ok) { showToast("Batch approval failed"); return; }
-      const data = await res.json();
-      const approved: Payment[] = data.approved || [];
-      setPayments(prev => prev.map(p => approved.find(a => a.id === p.id) || p));
-      setLastApproved(prev => [...approved, ...prev.filter(x => !approved.some(a => a.id === x.id))].slice(0, 50));
-      showToast(`✓ ${approved.length} payment(s) confirmed & approved — send each tenant their WhatsApp receipt below`);
-      loadNotifications();
-    } catch { showToast("Offline — go online to batch approve"); }
-  }
-
-  /** Stage 1 message: payment code received from caretaker, under review with landlord */
-  function underReviewMessage(p: Payment): string {
-    const t = tenants.find(x => x.id === p.tenantId);
-    return `Hello ${p.tenantName}, this is ${settings.agencyName}. 🏠\n\nWe have RECEIVED your payment details from the caretaker:\n• Plot: ${p.plotName} • House ${p.houseNo}\n• Amount: ${fmt(p.amount)}\n• Payment Code: ${p.txnCode || "—"}\n• For: ${monthLabel(p.forMonth)}\n\n⏳ STATUS: UNDER REVIEW — your payment is pending review with the landlord. You will receive an official confirmation receipt on WhatsApp once it is approved.${t ? `\n\nReceipt No: ${p.receiptCode}` : ""}\n\nQuestions? Call/WhatsApp ${settings.phone || "0722712935"}.\n— ${settings.managerName}, ${settings.agencyName}`;
-  }
-  /** Stage 2 message: received & confirmed after review with landlord */
-  function confirmedMessage(p: Payment): string {
-    const t = tenants.find(x => x.id === p.tenantId);
-    const paid = t ? paidForTenant(t.id, p.forMonth) : p.amount;
-    const total = t ? tenantTotalDue(t, p.forMonth, paid) : p.amount;
-    const balance = Math.max(0, total - paid);
-    const approvedOn = p.approvedAt ? new Date(p.approvedAt).toLocaleDateString("en-KE", { day: "numeric", month: "short", year: "numeric" }) : todayISO();
-    return `Hello ${p.tenantName}, ${settings.agencyName} confirms your payment. ✅\n\n💚 PAYMENT RECEIVED & CONFIRMED\n• Plot / Unit: ${p.plotName} • House ${p.houseNo}\n• Amount Paid: ${fmt(p.amount)}\n• Payment Code: ${p.txnCode || "—"}\n• For: ${monthLabel(p.forMonth)}\n• Receipt No: ${p.receiptCode}\n• Confirmed on: ${approvedOn}${t ? `\n\n📊 ${monthLabel(p.forMonth)} account:\n• Total due: ${fmt(total)}\n• Paid to date: ${fmt(paid)}\n• Balance remaining: ${fmt(balance)}${balance === 0 ? " — FULLY PAID 🎉" : ""}` : ""}\n\nThank you for paying on time. Contact: 0722712935\n— ${settings.managerName}, ${settings.agencyName} • ${settings.location}`;
-  }
-  function notApprovedMessage(p: Payment): string {
-    return `Hello ${p.tenantName}, this is ${settings.agencyName}. After review, the payment entry for House ${p.houseNo}, ${p.plotName} (${fmt(p.amount)}${p.txnCode ? `, code ${p.txnCode}` : ""}, ${monthLabel(p.forMonth)}) could NOT be verified${p.reviewNotes ? `: ${p.reviewNotes}` : ""}. Please contact ${settings.phone || "0722712935"} with your M-Pesa confirmation message so we can resolve it. Thank you.`;
-  }
-  /** One-tap manual send: opens wa.me in a new tab, then stamps the notified timestamp. Never auto-sends. */
-  function sendUnderReviewWhatsApp(p: Payment) {
-    if (!p.phone) { showToast("Tenant has no phone number"); return; }
-    window.open(waLink(p.phone, underReviewMessage(p)), "_blank", "noopener");
-    const nowIso = new Date().toISOString();
-    setPayments(prev => prev.map(x => x.id === p.id ? { ...x, notifiedUnderReviewAt: nowIso } : x));
-    fetch("/api/payments/approve", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: p.id, action: "notified_under_review" }) }).catch(() => {});
-  }
-  function sendConfirmedWhatsApp(p: Payment) {
-    if (!isApprovedStatus(p.status)) { showToast("Only Approved / Confirmed payments can be receipted"); return; }
-    if (!p.phone) { showToast("Tenant has no phone number"); return; }
-    window.open(waLink(p.phone, confirmedMessage(p)), "_blank", "noopener");
-    const nowIso = new Date().toISOString();
-    setPayments(prev => prev.map(x => x.id === p.id ? { ...x, notifiedConfirmedAt: nowIso } : x));
-    fetch("/api/payments/approve", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: p.id, action: "notified_confirmed" }) }).catch(() => {});
-  }
-  function sendNotApprovedWhatsApp(p: Payment) {
-    if (!p.phone) { showToast("Tenant has no phone number"); return; }
-    window.open(waLink(p.phone, notApprovedMessage(p)), "_blank", "noopener");
-  }
-  function openReview(payment: Payment, action: "approve" | "reject") { setReviewTarget({ payment, action }); setReviewNotesInput(""); }
-  async function submitReview() {
-    if (!reviewTarget) return;
-    await reviewPayment(reviewTarget.payment.id, reviewTarget.action, reviewNotesInput);
-    setReviewTarget(null);
   }
 
   async function handleVacantSave(e?: React.FormEvent) {
@@ -424,11 +319,13 @@ export default function Home() {
     const payload = { ...vacantForm, monthlyRent: Number(vacantForm.monthlyRent) || 0 };
     if (!online) { showToast("Go online to save vacant units"); return; }
     if (editingVacantId) {
-      const res = await fetch("/api/vacant-units", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: editingVacantId, ...payload }) });
-      if (res.ok) { const data = await res.json(); setVacantUnits(prev => prev.map(x => x.id === editingVacantId ? data : x)); showToast("Vacant unit updated"); }
+      const r = await apiPut<VacantUnit>("/api/vacant-units", { id: editingVacantId, ...payload });
+      if (r.ok && r.data) { setVacantUnits(prev => prev.map(x => x.id === editingVacantId ? r.data! : x)); showToast("Vacant unit updated"); }
+      else { showToast(`❌ ${r.error}`); return; }
     } else {
-      const res = await fetch("/api/vacant-units", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
-      if (res.ok) { const data = await res.json(); setVacantUnits(prev => [...prev, data]); showToast("Vacant unit added"); }
+      const r = await apiPost<VacantUnit>("/api/vacant-units", payload);
+      if (r.ok && r.data) { setVacantUnits(prev => [...prev, r.data!]); showToast("Vacant unit added"); }
+      else { showToast(`❌ ${r.error}`); return; }
     }
     setEditingVacantId(null);
     setVacantForm({ plotName: "", houseNo: "", unitType: "House", monthlyRent: "", status: "Ready to Let", notes: "" });
@@ -436,7 +333,8 @@ export default function Home() {
 
   async function deleteVacant(id: string) {
     if (!confirm("Remove this vacant unit record?")) return;
-    await fetch(`/api/vacant-units?id=${id}`, { method: "DELETE" });
+    const r = await apiDelete(`/api/vacant-units?id=${id}`);
+    if (!r.ok && !r.networkError) { showToast(`❌ ${r.error}`); return; }
     setVacantUnits(prev => prev.filter(v => v.id !== id));
     showToast("Vacant unit removed");
   }
@@ -446,11 +344,10 @@ export default function Home() {
     if (!name) return;
     const phone = prompt("Tenant phone number (optional):") || "";
     if (!online) { showToast("Go online to assign tenant"); return; }
-    const res = await fetch("/api/tenants", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ plotName: vu.plotName, houseNo: vu.houseNo, fullName: name.trim(), phone: phone.trim(), monthlyRent: vu.monthlyRent, securityDeposit: vu.monthlyRent, moveInDate: todayISO(), status: "Active", rentDueDay: 5, electricityBill: 0, waterBill: 0, penaltyAmount: 0 }) });
-    if (res.ok) {
-      const t = await res.json();
-      setTenants(prev => [...prev, t]);
-      await fetch(`/api/vacant-units?id=${vu.id}`, { method: "DELETE" });
+    const r = await apiPost<Tenant>("/api/tenants", { plotName: vu.plotName, houseNo: vu.houseNo, fullName: name.trim(), phone: phone.trim(), monthlyRent: vu.monthlyRent, securityDeposit: vu.monthlyRent, moveInDate: todayISO(), status: "Active", rentDueDay: 5, electricityBill: 0, waterBill: 0, penaltyAmount: 0 });
+    if (r.ok && r.data) {
+      setTenants(prev => [...prev, r.data!]);
+      await apiDelete(`/api/vacant-units?id=${vu.id}`);
       setVacantUnits(prev => prev.filter(v => v.id !== vu.id));
       showToast(`Tenant ${name} assigned to House ${vu.houseNo}`);
       fetchAll();
@@ -471,30 +368,27 @@ export default function Home() {
     if (!noticeTenant) return;
     const payload = { ...noticeTenant, status: "Notice Given", noticeDate: noticeForm.noticeDate, expectedMoveOut: noticeForm.expectedMoveOut, noticeNotes: noticeForm.notes };
     if (!online) { showToast("Go online to save notice"); return; }
-    const res = await fetch("/api/tenants", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
-    if (res.ok) {
-      const data = await res.json();
-      setTenants(prev => prev.map(t => t.id === noticeTenant.id ? data : t));
+    const r = await apiPut<Tenant>("/api/tenants", payload);
+    if (r.ok && r.data) {
+      setTenants(prev => prev.map(t => t.id === noticeTenant.id ? r.data! : t));
       showToast(`Notice given — ${noticeTenant.fullName} vacates ${noticeForm.expectedMoveOut || "soon"}`);
       setNoticeTenant(null);
       fetchAll();
-    } else showToast("Failed to give notice");
+    } else showToast(`❌ Failed to give notice: ${r.error}`);
   }
   async function confirmMoveOut(tenant: Tenant) {
     if (!confirm(`Confirm move-out for ${tenant.fullName}? Unit will be marked Vacant.`)) return;
     const payload = { ...tenant, status: "Vacant", noticeDate: "", expectedMoveOut: "", noticeNotes: "" };
     if (!online) { showToast("Go online to update"); return; }
-    const res = await fetch("/api/tenants", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
-    if (res.ok) {
-      const data = await res.json();
-      setTenants(prev => prev.map(t => t.id === tenant.id ? data : t));
+    const r = await apiPut<Tenant>("/api/tenants", payload);
+    if (!r.ok || !r.data) { showToast(`❌ Could not mark vacant: ${r.error}`); return; }
+    {
+      setTenants(prev => prev.map(t => t.id === tenant.id ? r.data! : t));
       // Auto-list the unit under Vacant Units (if not already listed)
       const already = vacantUnits.some(v => v.plotName === tenant.plotName && v.houseNo.toLowerCase() === tenant.houseNo.toLowerCase());
       if (!already) {
-        try {
-          const vr = await fetch("/api/vacant-units", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ plotName: tenant.plotName, houseNo: tenant.houseNo, unitType: "House", monthlyRent: tenant.monthlyRent, status: "Cleaning/Repairs", notes: `Previous tenant: ${tenant.fullName} (moved out ${todayISO()})` }) });
-          if (vr.ok) { const vu = await vr.json(); setVacantUnits(prev => [...prev, vu]); }
-        } catch {}
+        const vr = await apiPost<VacantUnit>("/api/vacant-units", { plotName: tenant.plotName, houseNo: tenant.houseNo, unitType: "House", monthlyRent: tenant.monthlyRent, status: "Cleaning/Repairs", notes: `Previous tenant: ${tenant.fullName} (moved out ${todayISO()})` });
+        if (vr.ok && vr.data) setVacantUnits(prev => [...prev, vr.data!]);
       }
       showToast("Moved out — unit marked Vacant & listed in Vacant Units");
       fetchAll();
@@ -504,28 +398,33 @@ export default function Home() {
   async function fetchAll() {
     setLoading(true);
     try {
-      const [pr, tr, payr, sr] = await Promise.all([
-        fetch("/api/plots"),
-        fetch("/api/tenants"),
-        fetch("/api/payments"),
-        fetch("/api/settings"),
+      const [pr, tr, payr, sr, vr] = await Promise.all([
+        apiGet<Plot[]>("/api/plots"),
+        apiGet<Tenant[]>("/api/tenants"),
+        apiGet<Payment[]>("/api/payments"),
+        apiGet<any>("/api/settings"),
+        apiGet<VacantUnit[]>("/api/vacant-units"),
       ]);
-      if (pr.ok) setPlots(await pr.json());
-      if (tr.ok) setTenants(await tr.json());
-      if (payr.ok) setPayments(await payr.json());
-      if (sr.ok) {
-        const s = await sr.json();
+      const allNetworkDown = [pr, tr, payr, sr].every(r => r.networkError);
+      if (allNetworkDown) throw new Error(pr.error || "offline");
+      if (pr.ok && Array.isArray(pr.data)) setPlots(pr.data);
+      if (tr.ok && Array.isArray(tr.data)) setTenants(tr.data);
+      if (payr.ok && Array.isArray(payr.data)) {
+        // Keep locally-saved (unsynced) rows visible on top of the cloud list
+        setPayments(prev => {
+          const unsynced = prev.filter(p => String(p.id).startsWith("temp-"));
+          return [...unsynced, ...payr.data!];
+        });
+      }
+      if (sr.ok && sr.data) {
+        const s = sr.data;
         const mapped = { agencyName: s.agencyName, managerName: s.managerName, phone: s.phone, location: s.location, messageTemplate: s.messageTemplate || DEFAULT_TEMPLATE, reminderTemplate: s.reminderTemplate || DEFAULT_REMINDER, paybillBank: s.paybillBank || "HFCB", paybillNumber: s.paybillNumber || "100400", paybillAccount: s.paybillAccount || "Benom", paybillName: s.paybillName || "Benom Enterprises", landlordBank: s.landlordBank || "Equity Bank", landlordPaybill: s.landlordPaybill || "247247", landlordAccount: s.landlordAccount || "407352", landlordName: s.landlordName || "Beavon Atambo", managementFeePercent: s.managementFeePercent ?? 10, caretakerPin: s.caretakerPin || "1234", adminPin: s.adminPin || "1234", landlordPin: s.landlordPin || "1234", logoData: s.logoData || "", stampData: s.stampData || "" };
         setSettings(mapped);
         setSForm(mapped);
       }
-      // fetch vacant units + notifications too
-      try {
-        const vr = await fetch("/api/vacant-units");
-        if (vr.ok) setVacantUnits(await vr.json());
-        const nr = await fetch("/api/notifications");
-        if (nr.ok) setNotifications(await nr.json());
-      } catch {}
+      if (vr.ok && Array.isArray(vr.data)) setVacantUnits(vr.data);
+      const firstErr = [pr, tr, payr, sr].find(r => !r.ok && !r.networkError);
+      if (firstErr) showToast(`⚠️ Cloud load issue: ${firstErr.error}`);
       setOnline(true);
     } catch {
       setOnline(false);
@@ -631,23 +530,61 @@ export default function Home() {
   }, []);
 
   async function syncPending() {
-    if (!pending.length) return;
+    if (!pending.length || syncing) return;
     setSyncing(true);
     const remaining: any[] = [];
+    const rejected: string[] = [];
+    let syncedCount = 0;
     for (const item of pending) {
+      let r: { ok: boolean; networkError: boolean; error: string | null; data: any; status: number } | null = null;
       try {
-        if (item.type === "createTenant") await fetch("/api/tenants", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(item.payload) });
-        else if (item.type === "updateTenant") await fetch("/api/tenants", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(item.payload) });
-        else if (item.type === "createPayment") await fetch("/api/payments", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(item.payload) });
-        else if (item.type === "updatePayment") await fetch("/api/payments", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(item.payload) });
-        else if (item.type === "deleteTenant") await fetch(`/api/tenants?id=${item.payload}`, { method: "DELETE" });
-        else if (item.type === "deletePayment") await fetch(`/api/payments?id=${item.payload}`, { method: "DELETE" });
-      } catch { remaining.push(item); }
+        if (item.type === "createTenant") r = await apiPost("/api/tenants", item.payload);
+        else if (item.type === "updateTenant") r = await apiPut("/api/tenants", item.payload);
+        else if (item.type === "createPayment") r = await apiPost("/api/payments", item.payload);
+        else if (item.type === "updatePayment") r = await apiPut("/api/payments", item.payload);
+        else if (item.type === "deleteTenant") r = await apiDelete(`/api/tenants?id=${item.payload}`);
+        else if (item.type === "deletePayment") r = await apiDelete(`/api/payments?id=${item.payload}`);
+        else if (item.type === "createCaretakerEntry") {
+          // Two-step: create tenant if needed, then payment; swap the temp row for the real one
+          let tenantId = item.payload.payment.tenantId;
+          if (item.payload.tenant) {
+            const tr = await apiPost("/api/tenants", item.payload.tenant);
+            if (!tr.ok) { r = tr; }
+            else { tenantId = tr.data?.id; setTenants(prev => prev.some(t => t.id === tenantId) ? prev : [...prev, tr.data]); item.payload.tenant = null; item.payload.payment.tenantId = tenantId; }
+          }
+          if (!r) {
+            r = await apiPost("/api/payments", { ...item.payload.payment, tenantId });
+            if (r.ok && r.data?.id) setPayments(prev => prev.map(p => p.id === item.payload.tempId ? { ...r!.data, syncState: undefined } : p));
+            else if (!r.networkError) setPayments(prev => prev.filter(p => p.id !== item.payload.tempId));
+          }
+        } else { r = { ok: true, networkError: false, error: null, data: null, status: 200 }; }
+      } catch (err: any) {
+        r = { ok: false, networkError: true, error: err?.message || "error", data: null, status: 0 };
+      }
+      if (!r) continue;
+      if (r.ok) { syncedCount++; continue; }
+      if (r.networkError) {
+        remaining.push(item);
+        if (item.type === "createCaretakerEntry") setPayments(prev => prev.map(p => p.id === item.payload.tempId ? { ...p, syncState: "failed", syncError: r!.error || "network" } : p));
+      } else {
+        // Server rejected permanently (400/409) — drop it from queue and tell the user why
+        rejected.push(`${item.type}: ${r.error || `HTTP ${r.status}`}`);
+      }
     }
     setPending(remaining);
     setSyncing(false);
-    if (!remaining.length) { showToast("Offline changes synced successfully"); fetchAll(); }
+    if (syncedCount) showToast(`☁️ ${syncedCount} change(s) synced to cloud${remaining.length ? ` • ${remaining.length} still pending` : ""}`);
+    if (rejected.length) showToast(`⚠️ ${rejected.length} rejected by server: ${rejected[0]}`);
+    if (syncedCount || rejected.length) fetchAll();
   }
+
+  // Auto-retry pending cloud syncs every 30s while online
+  useEffect(() => {
+    if (!online || !pending.length) return;
+    const id = setInterval(() => { syncPending(); }, 30000);
+    return () => clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [online, pending.length]);
 
   /* ---------- Derived data ---------- */
   const uniquePlots = useMemo(() => {
@@ -670,10 +607,10 @@ export default function Home() {
   const activeTenants = useMemo(() => tenants.filter(t => t.status === "Active" && (plotFilter === "all" || t.plotName === plotFilter)), [tenants, plotFilter]);
 
   function paidForTenant(tenantId: string, month: string) {
-    return payments.filter(p => p.tenantId === tenantId && p.forMonth === month && !isRejectedStatus(p.status)).reduce((s, p) => s + p.amount, 0);
+    return payments.filter(p => p.tenantId === tenantId && p.forMonth === month).reduce((s, p) => s + p.amount, 0);
   }
   function paidForTenantAll(tenantId: string) {
-    return payments.filter(p => p.tenantId === tenantId && !isRejectedStatus(p.status)).reduce((s, p) => s + p.amount, 0);
+    return payments.filter(p => p.tenantId === tenantId).reduce((s, p) => s + p.amount, 0);
   }
 
   /* ----- Billing helpers: due dates, electricity, water, penalty ----- */
@@ -792,9 +729,8 @@ export default function Home() {
   const displayedPayments = useMemo(() => {
     let list = [...payments];
     if (plotFilter !== "all") list = list.filter(p => p.plotName === plotFilter);
-    if (paymentStatusFilter === "Pending") list = list.filter(p => isPendingStatus(p.status));
-    else if (paymentStatusFilter === "Approved") list = list.filter(p => isApprovedStatus(p.status));
-    else if (paymentStatusFilter === "Not Approved") list = list.filter(p => isRejectedStatus(p.status));
+    if (paymentStatusFilter === "Pending") list = list.filter(p => p.status === "Pending");
+    else if (paymentStatusFilter === "Approved") list = list.filter(p => p.status !== "Pending");
     if (paymentSearch.trim()) {
       const q = paymentSearch.toLowerCase();
       list = list.filter(p => p.tenantName.toLowerCase().includes(q) || p.plotName.toLowerCase().includes(q) || p.houseNo.toLowerCase().includes(q) || p.receiptCode.toLowerCase().includes(q) || p.txnCode.toLowerCase().includes(q) || p.phone.includes(q));
@@ -805,9 +741,8 @@ export default function Home() {
   const codesList = useMemo(() => {
     let list = payments.filter(p => p.txnCode && p.txnCode.trim() !== "");
     if (plotFilter !== "all") list = list.filter(p => p.plotName === plotFilter);
-    if (codeStatusFilter === "Pending") list = list.filter(p => isPendingStatus(p.status));
-    else if (codeStatusFilter === "Approved") list = list.filter(p => isApprovedStatus(p.status));
-    else if (codeStatusFilter === "Not Approved") list = list.filter(p => isRejectedStatus(p.status));
+    if (codeStatusFilter === "Pending") list = list.filter(p => p.status === "Pending");
+    else if (codeStatusFilter === "Approved") list = list.filter(p => p.status !== "Pending");
     if (codeSearch.trim()) {
       const q = codeSearch.toLowerCase();
       list = list.filter(p => p.txnCode.toLowerCase().includes(q) || p.tenantName.toLowerCase().includes(q) || p.plotName.toLowerCase().includes(q) || p.houseNo.toLowerCase().includes(q) || p.phone.includes(q) || p.receiptCode.toLowerCase().includes(q));
@@ -873,25 +808,30 @@ export default function Home() {
       resetTenantForm();
       return;
     }
-    try {
-      if (editingId) {
-        const res = await fetch("/api/tenants", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: editingId, ...payload }) });
-        if (!res.ok) throw new Error(await res.text());
-        const updated = await res.json();
-        setTenants(prev => prev.map(t => t.id === editingId ? updated : t));
-        showToast("Tenant updated");
-      } else {
-        const res = await fetch("/api/tenants", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
-        if (!res.ok) throw new Error(await res.text());
-        const created = await res.json();
-        setTenants(prev => [...prev, created]);
-        showToast("Tenant added successfully");
-      }
-      fetchAll();
-      resetTenantForm();
-    } catch (err: any) {
-      showToast("Failed to save tenant: " + err.message);
+    if (editingId) {
+      const r = await apiPut<Tenant>("/api/tenants", { id: editingId, ...payload });
+      if (r.ok && r.data) {
+        setTenants(prev => prev.map(t => t.id === editingId ? r.data! : t));
+        showToast("✓ Tenant updated");
+      } else if (r.networkError) {
+        setTenants(prev => prev.map(t => t.id === editingId ? { ...t, ...payload, id: editingId } : t));
+        setPending(prev => [...prev, { type: "updateTenant", payload: { id: editingId, ...payload } }]);
+        showToast("📱 Saved locally • ⏳ cloud sync pending — " + r.error);
+      } else { showToast(`❌ Failed to update tenant: ${r.error}`); return; }
+    } else {
+      const r = await apiPost<Tenant>("/api/tenants", payload);
+      if (r.ok && r.data) {
+        setTenants(prev => [...prev, r.data!]);
+        showToast("✓ Tenant added successfully");
+      } else if (r.networkError) {
+        const temp: Tenant = { id: `temp-${Date.now()}`, plotId: null, ...payload };
+        setTenants(prev => [...prev, temp]);
+        setPending(prev => [...prev, { type: "createTenant", payload }]);
+        showToast("📱 Saved locally • ⏳ cloud sync pending — " + r.error);
+      } else { showToast(`❌ Failed to add tenant: ${r.error}`); return; }
     }
+    fetchAll();
+    resetTenantForm();
   }
 
   function resetTenantForm() {
@@ -914,9 +854,14 @@ export default function Home() {
       showToast("Deleted offline — will sync");
       return;
     }
-    await fetch(`/api/tenants?id=${id}`, { method: "DELETE" });
+    const r = await apiDelete(`/api/tenants?id=${id}`);
+    if (!r.ok) {
+      if (r.networkError) { setTenants(prev => prev.filter(t => t.id !== id)); setPending(prev => [...prev, { type: "deleteTenant", payload: id }]); showToast("📱 Deleted locally • ⏳ cloud sync pending"); }
+      else showToast(`❌ Could not delete: ${r.error}`);
+      return;
+    }
     setTenants(prev => prev.filter(t => t.id !== id));
-    showToast("Tenant deleted (payment history kept)");
+    showToast("✓ Tenant deleted (payment history kept)");
     fetchAll();
   }
 
@@ -979,18 +924,25 @@ export default function Home() {
     }
     try {
       if (editingPaymentId) {
-        const res = await fetch("/api/payments", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: editingPaymentId, ...payload }) });
-        const data = await res.json();
-        if (!res.ok) { showToast(data.error || "Failed to update payment"); return; }
-        setPayments(prev => prev.map(x => x.id === editingPaymentId ? data : x));
-        showToast(`Payment updated — Receipt ${data.receiptCode}`);
+        const r = await apiPut<Payment>("/api/payments", { id: editingPaymentId, ...payload });
+        if (!r.ok || !r.data) {
+          if (r.networkError) { setPayments(prev => prev.map(x => x.id === editingPaymentId ? { ...x, ...payload, id: editingPaymentId } : x)); setPending(prev => [...prev, { type: "updatePayment", payload: { id: editingPaymentId, ...payload } }]); showToast("📱 Saved locally • ⏳ cloud sync pending"); resetPaymentForm(); }
+          else showToast(`❌ ${r.error || "Failed to update payment"}`);
+          return;
+        }
+        setPayments(prev => prev.map(x => x.id === editingPaymentId ? r.data! : x));
+        showToast(`✓ Payment updated — Receipt ${r.data.receiptCode}`);
         resetPaymentForm();
         fetchAll();
         return;
       }
-      const res = await fetch("/api/payments", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
-      const data = await res.json();
-      if (!res.ok) { showToast(data.error || "Failed to record payment"); return; }
+      const r = await apiPost<Payment>("/api/payments", payload);
+      if (!r.ok || !r.data) {
+        if (r.networkError) { const temp: Payment = { id: `temp-${Date.now()}`, ...payload, syncState: "failed", syncError: r.error || "" }; setPayments(prev => [temp, ...prev]); setPending(prev => [...prev, { type: "createPayment", payload }]); showToast("📱 Saved locally • ⏳ cloud sync pending — " + r.error); resetPaymentForm(); }
+        else showToast(`❌ ${r.error || "Failed to record payment"}`);
+        return;
+      }
+      const data = r.data;
       setPayments(prev => [data, ...prev]);
       // Check if this payment completes full payment → auto-open message generator
       const tenantForMsg = tenants.find(t => t.id === payload.tenantId);
@@ -1019,9 +971,15 @@ export default function Home() {
       showToast("Deleted offline");
       return;
     }
-    await fetch(`/api/payments?id=${id}`, { method: "DELETE" });
+    if (String(id).startsWith("temp-")) { setPayments(prev => prev.filter(p => p.id !== id)); setPending(prev => prev.filter(it => it?.payload?.tempId !== id)); showToast("Unsynced entry removed"); return; }
+    const r = await apiDelete(`/api/payments?id=${id}`);
+    if (!r.ok) {
+      if (r.networkError) { setPayments(prev => prev.filter(p => p.id !== id)); setPending(prev => [...prev, { type: "deletePayment", payload: id }]); showToast("📱 Deleted locally • ⏳ cloud sync pending"); }
+      else showToast(`❌ Could not delete: ${r.error}`);
+      return;
+    }
     setPayments(prev => prev.filter(p => p.id !== id));
-    showToast("Payment deleted");
+    showToast("✓ Payment deleted");
     fetchAll();
   }
 
@@ -1080,33 +1038,35 @@ export default function Home() {
     if (!newPlot.name.trim()) return;
     if (!online) { showToast("Offline — plot will be added on sync"); return; }
     if (editingPlotId) {
-      const res = await fetch("/api/plots", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: editingPlotId, ...newPlot }) });
-      const data = await res.json();
-      if (!res.ok) { showToast(data.error || "Failed to update plot"); return; }
-      setPlots(prev => prev.map(x => x.id === editingPlotId ? data : x));
-      showToast("Plot updated — tenants & payments renamed automatically");
+      const r = await apiPut<Plot>("/api/plots", { id: editingPlotId, ...newPlot });
+      if (!r.ok || !r.data) { showToast(`❌ ${r.error || "Failed to update plot"}`); return; }
+      setPlots(prev => prev.map(x => x.id === editingPlotId ? r.data! : x));
+      showToast("✓ Plot updated — tenants & payments renamed automatically");
       resetPlotForm();
       fetchAll();
       return;
     }
-    const res = await fetch("/api/plots", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(newPlot) });
-    if (res.ok) { const p = await res.json(); setPlots(prev => [...prev, p]); setNewPlot({ name: "", location: "Eldoret", landlordBank: "Equity Bank", landlordPaybill: "247247", landlordAccount: "407352", landlordName: "Beavon Atambo", managementFeePercent: "10", caretakerPin: "1234" }); showToast("Plot added — Caretaker tab auto-created"); fetchAll(); }
+    const r = await apiPost<Plot>("/api/plots", newPlot);
+    if (r.ok && r.data) { setPlots(prev => [...prev, r.data!]); setNewPlot({ name: "", location: "Eldoret", landlordBank: "Equity Bank", landlordPaybill: "247247", landlordAccount: "407352", landlordName: "Beavon Atambo", managementFeePercent: "10", caretakerPin: "1234" }); showToast("✓ Plot added — Caretaker tab auto-created"); fetchAll(); }
+    else showToast(`❌ ${r.error || "Failed to add plot"}`);
   }
 
   async function deletePlot(id: string, name: string) {
     if (!confirm(`Delete plot "${name}"? Tenants in this plot will remain but lose plot link.`)) return;
-    await fetch(`/api/plots?id=${id}`, { method: "DELETE" });
+    const r = await apiDelete(`/api/plots?id=${id}`);
+    if (!r.ok) { showToast(`❌ Could not delete plot: ${r.error}`); return; }
     setPlots(prev => prev.filter(p => p.id !== id));
-    showToast("Plot deleted");
+    showToast("✓ Plot deleted");
     fetchAll();
   }
 
   async function saveSettings(e: React.FormEvent) {
     e.preventDefault();
     setSettings(sForm);
-    if (!online) { showToast("Settings saved offline"); return; }
-    await fetch("/api/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(sForm) });
-    showToast("Agency settings updated");
+    if (!online) { showToast("📱 Settings saved on this device — cloud sync when online"); return; }
+    const r = await apiPut("/api/settings", sForm);
+    if (r.ok) showToast("✓ Agency settings updated & synced");
+    else showToast(r.networkError ? "📱 Saved locally — cloud unreachable, will retry" : `❌ Settings not saved to cloud: ${r.error}`);
   }
 
   function exportJSON() {
@@ -1125,21 +1085,21 @@ export default function Home() {
     try {
       const data = JSON.parse(text);
       if (!online) { showToast("Go online to restore backup"); return; }
-      const res = await fetch("/api/backup", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
-      if (res.ok) { showToast("Backup restored successfully"); fetchAll(); }
-      else showToast("Restore failed");
-    } catch { showToast("Invalid backup file"); }
+      const r = await apiPost<any>("/api/backup", data);
+      if (r.ok) { const n = r.data?.restored; showToast(`✓ Backup restored${n ? ` — ${n.plots} plots, ${n.tenants} tenants, ${n.payments} payments` : ""}`); fetchAll(); }
+      else showToast(`❌ Restore failed: ${r.error}`);
+    } catch { showToast("❌ Invalid backup file (not valid JSON)"); }
   }
 
   function downloadLandlordReport() {
     const toAbs = (u: string) => u.startsWith("data:") ? u : `${window.location.origin}${u}`;
     const logoAbs = toAbs(logoSrc);
     const stampAbs = toAbs(stampSrc);
-    const rows = moneyRows.map(r => `<tr><td>${r.tenant.fullName}</td><td>${r.tenant.houseNo}</td><td style="text-align:right">${fmt(r.paid)}</td><td>${r.latest?.txnCode || "—"}</td><td>${r.latest ? statusLabel(r.latest.status) : "—"}</td></tr>`).join("\n");
+    const rows = moneyRows.map(r => `<tr><td>${r.tenant.fullName}</td><td>${r.tenant.houseNo}</td><td style="text-align:right">${fmt(r.paid)}</td><td>${r.latest?.txnCode || "—"}</td><td>${r.latest && r.latest.status !== "Pending" ? "Approved" : "Pending"}</td></tr>`).join("\n");
     const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Landlord Report — ${activeMoneyPlot === "all" ? "All Plots" : activeMoneyPlot} — ${monthLabel(monthFilter)}</title><style>body{font-family:Arial,sans-serif;max-width:800px;margin:40px auto;padding:20px;color:#111}h1{color:#0F3D2E;text-align:center}.sub{text-align:center;color:#555;font-size:12px}h2{color:#0F3D2E;font-size:16px;border-bottom:2px solid #0F3D2E;padding-bottom:6px;margin-top:24px}table{width:100%;border-collapse:collapse;font-size:13px;margin-top:10px}th{background:#f1f5f9;text-align:left;padding:8px;text-transform:uppercase;font-size:11px;color:#64748b}td{padding:8px;border-bottom:1px solid #e2e8f0}tr:nth-child(even){background:#f8fafc}.totals{margin-top:20px}.totals div{display:flex;justify-content:space-between;padding:10px;border-radius:10px;margin-top:6px;font-size:14px}.approved{background:#ecfdf5;border:1px solid #a7f3d0}.fee{background:#fffbeb;border:1px solid #fde68a}.net{background:#f0fdf4;border:2px solid #10b981;font-size:18px;font-weight:extrabold}.payout{background:#0F3D2E;color:#fff;padding:14px;border-radius:10px;text-align:center;margin-top:14px;font-size:13px}.stamp{margin-top:24px;text-align:center;border:3px solid #10b981;border-radius:50%;width:180px;height:180px;display:flex;align-items:center;justify-content:center;transform:rotate(-8deg);margin-left:auto;margin-right:auto;font-weight:bold;color:#059669;font-size:11px;letter-spacing:2px}@media print{body{margin:0}}</style></head><body><div style="text-align:center"><img src="${logoAbs}" style="width:90px;height:90px;object-fit:contain;border-radius:12px" /></div><h1>${settings.agencyName}</h1><p class="sub">${settings.location} • ${settings.managerName} • ${settings.phone}</p><p class="sub">LANDLORD PAYMENT REPORT — ${activeMoneyPlot === "all" ? "All Plots" : activeMoneyPlot} — ${monthLabel(monthFilter)}</p><h2>Tenant-by-Tenant Payments</h2><table><thead><tr><th>Tenant</th><th>Unit</th><th style="text-align:right">Amount</th><th>Reference</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table><div class="totals"><div class="approved"><span>Total Collected (Approved)</span><b>${fmt(moneyTotals.approved)}</b></div><div><span>Pending (excluded)</span><b>${fmt(moneyTotals.pending)}</b></div><div class="fee"><span>Agent Fee (${moneyTotals.feePct}%)</span><b>− ${fmt(moneyTotals.fee)}</b></div><div class="approved"><span>Penalties</span><b>${fmt(moneyTotals.penalties)}</b></div><div class="net"><span>Net Remittance to Landlord</span><b>${fmt(moneyTotals.payout)}</b></div></div><div class="payout">Agency Commission Payout Account: ${moneyTotals.payoutInfo.bank} • Paybill ${moneyTotals.payoutInfo.paybill} • Account ${moneyTotals.payoutInfo.account} • ${moneyTotals.payoutInfo.name}</div>${moneyTotals.approved > 0 ? `<div style="margin-top:24px;display:flex;justify-content:flex-end;align-items:center;gap:16px"><div style="text-align:right;font-size:11px;color:#555"><b style="color:#059669">APPROVED BY ADMIN</b><br>${settings.managerName} • ${todayISO()}</div><img src="${stampAbs}" style="width:140px;height:140px;object-fit:contain;transform:rotate(-8deg)" /></div>` : `<p style="text-align:center;margin-top:24px;color:#b45309;font-weight:bold;border:2px solid #fbbf24;background:#fffbeb;padding:10px;border-radius:999px">⏳ AWAITING ADMIN APPROVAL — NO STAMP</p>`}<p class="sub" style="margin-top:24px">Generated ${todayISO()} • ${settings.agencyName}</p></body></html>`;
     const win = window.open("", "_blank");
     if (win) { win.document.write(html); win.document.close(); setTimeout(() => { win.print(); }, 300); }
-    const csv = ["Tenant,Unit,Amount Paid (KSh),Reference Code,Status", ...moneyRows.map(r => [r.tenant.fullName, r.tenant.houseNo, r.paid, r.latest?.txnCode || "—", r.latest ? statusLabel(r.latest.status) : "—"].join(","))].join("\n");
+    const csv = ["Tenant,Unit,Amount Paid (KSh),Reference Code,Status", ...moneyRows.map(r => [r.tenant.fullName, r.tenant.houseNo, r.paid, r.latest?.txnCode || "—", r.latest && r.latest.status !== "Pending" ? "Approved" : "Pending"].join(","))].join("\n");
     const blob = new Blob([csv], { type: "text/csv" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
@@ -1171,16 +1131,18 @@ export default function Home() {
   async function resetAll() {
     if (!confirm("This will delete ALL tenants, payments and plots. Continue?")) return;
     if (!online) { showToast("Go online to reset"); return; }
-    await fetch("/api/backup", { method: "DELETE" });
-    setTenants([]); setPayments([]); setPlots([]);
+    const r = await apiDelete("/api/backup");
+    if (!r.ok) { showToast(`❌ Reset failed: ${r.error}`); return; }
+    setTenants([]); setPayments([]); setPlots([]); setVacantUnits([]);
     showToast("All data cleared");
     fetchAll();
   }
 
   async function seedDemo() {
     if (!online) { showToast("Go online to load demo data"); return; }
-    const res = await fetch("/api/seed", { method: "POST" });
-    if (res.ok) { showToast("Demo data loaded"); fetchAll(); }
+    const r = await apiPost("/api/seed", {});
+    if (r.ok) { showToast("Demo data loaded"); fetchAll(); }
+    else showToast(`❌ Could not load demo data: ${r.error}`);
   }
 
   function copyWhatsApp(p: Payment) {
@@ -1267,7 +1229,8 @@ export default function Home() {
   }
 
   function waLink(phone: string, text: string) {
-    return `https://wa.me/${normalizeKePhone(phone)}?text=${encodeURIComponent(text)}`;
+    const clean = phone.replace(/\D/g, "").replace(/^0/, "254");
+    return `https://wa.me/${clean}?text=${encodeURIComponent(text)}`;
   }
   function smsLink(phone: string, text: string) {
     return `sms:${phone}?&body=${encodeURIComponent(text)}`;
@@ -1502,15 +1465,9 @@ export default function Home() {
       tenant = tenants.find(t => t.plotName === caretakerPlot && last9(t.phone) === last9(caretakerForm.phone) && last9(caretakerForm.phone).length === 9);
     }
     let tenantId = tenant?.id || "";
-    if (!tenant) {
-      if (!online) { showToast("Offline — cannot create new tenant. Go online first."); return; }
-      const res = await fetch("/api/tenants", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ plotName: caretakerPlot, houseNo: caretakerForm.houseCode.trim(), fullName: caretakerForm.tenantName.trim(), phone: caretakerForm.phone.trim(), monthlyRent: 0, securityDeposit: 0, moveInDate: todayISO(), status: "Active", rentDueDay: 5, electricityBill: 0, waterBill: 0, penaltyAmount: 0 }) });
-      if (!res.ok) { showToast("Failed to create tenant"); return; }
-      const created = await res.json();
-      tenant = created;
-      tenantId = created.id;
-      setTenants(prev => [...prev, created]);
-    }
+    const needsTenantCreate = !tenant;
+    const tenantPayload = { plotName: caretakerPlot, houseNo: caretakerForm.houseCode.trim(), fullName: caretakerForm.tenantName.trim(), phone: caretakerForm.phone.trim(), monthlyRent: 0, securityDeposit: 0, moveInDate: todayISO(), status: "Active", rentDueDay: 5, electricityBill: 0, waterBill: 0, penaltyAmount: 0 };
+
     const payload = {
       tenantId,
       plotName: caretakerPlot,
@@ -1526,24 +1483,52 @@ export default function Home() {
       notes: "Caretaker entry",
       status: "Pending",
     };
-    if (!online) {
-      const temp: Payment = { id: `temp-${Date.now()}`, ...payload };
-      setPayments(prev => [temp, ...prev]);
-      setPending(prev => [...prev, { type: "createPayment", payload }]);
-      showToast("Saved offline — will sync");
-      setCaretakerForm({ houseCode: "", tenantName: "", phone: "", txnCode: "", amount: "", forMonth: currentYM(), paymentDate: todayISO(), channel: "M-Pesa Paybill" });
-      return;
-    }
+
+    // 1) ALWAYS record locally first so the caretaker never loses an entry.
+    const tempId = `temp-${Date.now()}`;
+    const localEntry: Payment = { id: tempId, ...payload, syncState: "pending" };
+    setPayments(prev => [localEntry, ...prev]);
+    setCaretakerForm({ houseCode: "", tenantName: "", phone: "", txnCode: "", amount: "", forMonth: currentYM(), paymentDate: todayISO(), channel: "M-Pesa Paybill" });
+
+    const queueForRetry = (reason: string) => {
+      setPayments(prev => prev.map(p => p.id === tempId ? { ...p, syncState: "failed", syncError: reason } : p));
+      setPending(prev => [...prev, { type: "createCaretakerEntry", payload: { tempId, payment: payload, tenant: needsTenantCreate ? tenantPayload : null } }]);
+      showToast(`📱 Saved on this device • ⏳ Cloud sync pending — ${reason}`);
+    };
+
+    if (!online) { queueForRetry("you are offline, will retry automatically"); return; }
+
+    // 2) Background cloud sync with safe JSON handling.
+    setCaretakerSyncing(true);
     try {
-      const res = await fetch("/api/payments", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
-      const data = await res.json();
-      if (!res.ok) { showToast(data.error || "Failed to save entry"); return; }
-      setPayments(prev => [data, ...prev]);
-      setLastCaretakerEntry(data);
-      showToast(`Saved as Pending / Under Review — tap "Send Under Review" to inform ${data.tenantName}`);
-      setCaretakerForm({ houseCode: "", tenantName: "", phone: "", txnCode: "", amount: "", forMonth: currentYM(), paymentDate: todayISO(), channel: "M-Pesa Paybill" });
-      fetchAll();
-    } catch (err: any) { showToast("Error: " + err.message); }
+      if (needsTenantCreate) {
+        const tr = await apiPost("/api/tenants", tenantPayload);
+        if (!tr.ok || !tr.data?.id) {
+          if (tr.networkError) { queueForRetry(tr.error || "network error"); return; }
+          setPayments(prev => prev.filter(p => p.id !== tempId));
+          showToast(`❌ Could not create tenant: ${tr.error || `HTTP ${tr.status}`}`);
+          return;
+        }
+        tenantId = tr.data.id;
+        setTenants(prev => [...prev, tr.data]);
+      }
+      const pr = await apiPost("/api/payments", { ...payload, tenantId });
+      if (pr.ok && pr.data?.id) {
+        setPayments(prev => prev.map(p => p.id === tempId ? { ...pr.data, syncState: undefined } : p));
+        showToast(`☁️ Synced — Receipt ${pr.data.receiptCode} sent to Admin for approval`);
+        fetchAll();
+      } else if (pr.networkError) {
+        queueForRetry(pr.error || "server unreachable");
+      } else {
+        // Server rejected it (e.g. duplicate code) — remove the local copy and explain clearly.
+        setPayments(prev => prev.filter(p => p.id !== tempId));
+        showToast(`❌ Not saved: ${pr.error || `HTTP ${pr.status}`}`);
+      }
+    } catch (err: any) {
+      queueForRetry(err?.message || "unexpected error");
+    } finally {
+      setCaretakerSyncing(false);
+    }
   }
 
   function onCaretakerHouseChange(houseCode: string) {
@@ -1591,7 +1576,7 @@ export default function Home() {
     return moneyTenants.map(t => {
       const rows = payments.filter(p => p.tenantId === t.id && p.forMonth === monthFilter);
       const paid = rows.reduce((s, p) => s + p.amount, 0);
-      const approved = rows.filter(p => isApprovedStatus(p.status)).reduce((s, p) => s + p.amount, 0);
+      const approved = rows.filter(p => p.status !== "Pending").reduce((s, p) => s + p.amount, 0);
       const pending = rows.filter(p => p.status === "Pending").reduce((s, p) => s + p.amount, 0);
       const latest = rows.sort((a, b) => b.paymentDate.localeCompare(a.paymentDate))[0];
       const status = approved > 0 ? (approved >= tenantTotalDue(t, monthFilter, paid) ? "Approved" : "Partial") : (pending > 0 ? "Pending" : "Unpaid");
@@ -1599,7 +1584,7 @@ export default function Home() {
     }).filter(r => r.paid > 0).sort((a, b) => a.tenant.plotName.localeCompare(b.tenant.plotName) || a.tenant.houseNo.localeCompare(b.tenant.houseNo));
   }, [moneyTenants, payments, monthFilter]);
   const moneyTotals = useMemo(() => {
-    const approved = moneyPayments.filter(p => isApprovedStatus(p.status)).reduce((s, p) => s + p.amount, 0);
+    const approved = moneyPayments.filter(p => p.status !== "Pending").reduce((s, p) => s + p.amount, 0);
     const pending = moneyPayments.filter(p => p.status === "Pending").reduce((s, p) => s + p.amount, 0);
     const feePct = activeMoneyPlot === "all" ? (settings.managementFeePercent ?? 10) : (plots.find(p => p.name === activeMoneyPlot)?.managementFeePercent ?? settings.managementFeePercent ?? 10);
     const fee = Math.round(approved * (feePct / 100));
@@ -1613,36 +1598,6 @@ export default function Home() {
 
   const maxChart = Math.max(...last6.map(x => Math.max(x.total, x.expected)), 1);
   const isRestrictedRole = roleMode.type !== "admin";
-
-  /** Status pill for a payment */
-  const StatusPill = ({ p, small }: { p: Payment; small?: boolean }) => {
-    const cls = small ? "text-[10px] px-1.5 py-0.5" : "text-[11px] px-2 py-0.5";
-    if (isApprovedStatus(p.status)) return <span className={`${cls} font-extrabold bg-emerald-100 text-emerald-700 rounded-full`}>✓ APPROVED / CONFIRMED</span>;
-    if (isRejectedStatus(p.status)) return <span className={`${cls} font-extrabold bg-red-100 text-red-700 rounded-full`}>✗ NOT APPROVED</span>;
-    return <span className={`${cls} font-extrabold bg-amber-100 text-amber-800 rounded-full`}>⏳ PENDING / UNDER REVIEW</span>;
-  };
-  /** Stage 1 / Stage 2 one-tap WhatsApp buttons (manual only) */
-  const StageButtons = ({ p, compact }: { p: Payment; compact?: boolean }) => {
-    const base = compact ? "text-[11px] font-extrabold px-2.5 py-1.5 rounded-lg" : "text-xs font-extrabold px-3 py-2 rounded-lg";
-    if (!p.phone) return <span className="text-[10px] text-slate-400">no phone</span>;
-    if (isPendingStatus(p.status)) {
-      return <button onClick={() => sendUnderReviewWhatsApp(p)} className={`${base} bg-amber-500 text-[#0F3D2E]`} title="Opens WhatsApp with a pre-filled 'Under Review' message">💬 Send "Under Review"{p.notifiedUnderReviewAt ? " ✓" : ""}</button>;
-    }
-    if (isApprovedStatus(p.status)) {
-      return <button onClick={() => sendConfirmedWhatsApp(p)} className={`${base} bg-green-600 text-white`} title="Opens WhatsApp with a pre-filled 'Received & Confirmed' receipt">💬 Send Confirmation / Receipt{p.notifiedConfirmedAt ? " ✓" : ""}</button>;
-    }
-    return <button onClick={() => sendNotApprovedWhatsApp(p)} className={`${base} bg-red-50 text-red-700 border border-red-200`} title="No receipt is sent for Not Approved payments — this is a courtesy notice">💬 Notify Not Approved</button>;
-  };
-  const ReviewMeta = ({ p }: { p: Payment }) => (
-    (p.reviewedBy || p.reviewNotes || p.notifiedUnderReviewAt || p.notifiedConfirmedAt) ? (
-      <div className="text-[10px] text-slate-500 mt-1 leading-snug">
-        {p.reviewedBy && <span>Reviewed by <b>{p.reviewedBy}</b>{p.reviewedAt ? ` • ${new Date(p.reviewedAt).toLocaleString("en-KE", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}` : ""}</span>}
-        {p.reviewNotes && <span> • Notes: {p.reviewNotes}</span>}
-        {p.notifiedUnderReviewAt && <span> • Under-review msg sent {new Date(p.notifiedUnderReviewAt).toLocaleDateString("en-KE", { day: "numeric", month: "short" })}</span>}
-        {p.notifiedConfirmedAt && <span> • Receipt sent {new Date(p.notifiedConfirmedAt).toLocaleDateString("en-KE", { day: "numeric", month: "short" })}</span>}
-      </div>
-    ) : null
-  );
 
   // PIN lock screen on startup (Admin / Caretaker / Landlord)
   if (!startupUnlocked) {
@@ -1700,7 +1655,6 @@ export default function Home() {
                       {syncing ? "Syncing..." : `${pending.length} pending — Sync Now`}
                     </button>
                   )}
-                  <button onClick={() => { setShowNotifs(true); loadNotifications(); }} className="relative text-[11px] font-bold px-2.5 py-1 rounded-full bg-white/10 border border-white/20 text-white hover:bg-white/20">🔔 Notifications{notifications.filter(n => !n.read).length > 0 && <span className="ml-1 bg-amber-400 text-[#0F3D2E] px-1.5 rounded-full">{notifications.filter(n => !n.read).length}</span>}</button>
                   <span className="text-[11px] text-emerald-300/80 hidden sm:inline">Offline-ready • Data auto-saves to this device + cloud</span>
                 </div>
               </div>
@@ -1710,7 +1664,7 @@ export default function Home() {
                 <button onClick={() => setActiveTab("tenants")} className="bg-amber-500 hover:bg-amber-400 text-[#0F3D2E] font-bold text-sm px-4 py-2.5 rounded-xl">+ Add Tenant</button>
                 <button onClick={() => setActiveTab("payments")} className="bg-white hover:bg-emerald-50 text-[#0F3D2E] font-bold text-sm px-4 py-2.5 rounded-xl">Record Payment</button>
                 <button onClick={() => { setActiveTab("overview"); setTimeout(() => document.getElementById("reminders-card")?.scrollIntoView({ behavior: "smooth" }), 100); }} className="bg-orange-500 hover:bg-orange-400 text-white font-bold text-sm px-4 py-2.5 rounded-xl">⏰ Reminders ({reminderList.length})</button>
-                <button onClick={() => setActiveTab("approvals")} className={`font-bold text-sm px-4 py-2.5 rounded-xl ${payments.some(p => isPendingStatus(p.status)) ? "bg-emerald-400 text-[#0F3D2E] animate-pulse" : "bg-white/10 text-white border border-white/20"}`}>✅ Approvals ({payments.filter(p => isPendingStatus(p.status)).length})</button>
+                <button onClick={() => setActiveTab("approvals")} className={`font-bold text-sm px-4 py-2.5 rounded-xl ${payments.some(p => p.status === "Pending") ? "bg-emerald-400 text-[#0F3D2E] animate-pulse" : "bg-white/10 text-white border border-white/20"}`}>✅ Approvals ({payments.filter(p => p.status === "Pending").length})</button>
                 <button onClick={() => setActiveTab("backup")} className="bg-white/10 hover:bg-white/20 text-white font-semibold text-sm px-4 py-2.5 rounded-xl border border-white/20">✏️ Edit Agency Info</button>
                 <button onClick={fetchAll} className="bg-white/10 hover:bg-white/20 text-white font-semibold text-sm px-4 py-2.5 rounded-xl border border-white/20">↻ Refresh</button>
               </div>
@@ -1753,7 +1707,7 @@ export default function Home() {
           <div className="flex gap-2 overflow-x-auto pb-2">
             {([
               { id: "landlord", label: "👑 Landlord View", desc: "Read-only portal" },
-              { id: "approvals", label: "✅ Approvals", desc: `${payments.filter(p => isPendingStatus(p.status)).length} pending codes` },
+              { id: "approvals", label: "✅ Approvals", desc: `${payments.filter(p => p.status === "Pending").length} pending codes` },
             { id: "money", label: "💵 Money Collected", desc: `${fmt(moneyTotals.approved)} approved` },
             ] as { id: Tab; label: string; desc: string }[]).map(t => (
               <button key={t.id} onClick={() => setActiveTab(t.id)} className={`shrink-0 text-left px-4 py-3 rounded-2xl border-2 transition ${activeTab === t.id ? "bg-[#0F3D2E] text-white border-[#0F3D2E] shadow-lg" : "bg-white text-slate-700 border-slate-200 hover:border-emerald-300"}`}>
@@ -2027,7 +1981,7 @@ export default function Home() {
                       </div>
                       <div className="text-right">
                         <div className="font-extrabold text-emerald-700">{fmt(p.amount)}</div>
-                        <div className="text-[11px] text-slate-400">{p.receiptCode} {isPendingStatus(p.status) && <span className="font-extrabold text-amber-700">• ⏳ Under Review</span>}{isRejectedStatus(p.status) && <span className="font-extrabold text-red-700">• ✗ Not Approved</span>}</div>
+                        <div className="text-[11px] text-slate-400">{p.receiptCode} {p.status === "Pending" && <span className="font-extrabold text-amber-700">• ⏳ Pending</span>}</div>
                       </div>
                     </div>
                   ))}
@@ -2047,7 +2001,7 @@ export default function Home() {
                   <li>• Deposits held: <b className="text-white">{fmt(tenants.reduce((s, t) => s + t.securityDeposit, 0))}</b></li>
                   <li>• Notice given (moving out): <b className="text-white">{tenants.filter(t => t.status === "Notice Given").length}</b></li>
                   <li>• Vacant units: <b className="text-white">{tenants.filter(t => t.status === "Vacant" || t.status === "Vacated").length + vacantUnits.length}</b> ({vacantUnits.filter(v => v.status === "Ready to Let").length} ready to let) <button onClick={() => setActiveTab("vacant")} className="ml-1 text-[11px] underline text-amber-300">manage</button></li>
-                  <li>• Pending approvals: <b className="text-white">{payments.filter(p => isPendingStatus(p.status)).length}</b> <button onClick={() => setActiveTab("approvals")} className="ml-1 text-[11px] underline text-amber-300">review</button></li>
+                  <li>• Pending approvals: <b className="text-white">{payments.filter(p => p.status === "Pending").length}</b> <button onClick={() => setActiveTab("approvals")} className="ml-1 text-[11px] underline text-amber-300">review</button></li>
                 </ul>
                 {tenants.length === 0 && (
                   <button onClick={seedDemo} className="w-full mt-4 bg-amber-500 text-[#0F3D2E] font-bold py-2.5 rounded-xl text-sm">Load Demo Data to Explore</button>
@@ -2208,7 +2162,7 @@ export default function Home() {
                         {t.status === "Active" && <button onClick={() => giveNotice(t)} className="text-xs font-bold bg-orange-500 text-white px-3 py-2 rounded-lg">🚪 Give Notice</button>}
                         {t.status === "Notice Given" && <button onClick={() => confirmMoveOut(t)} className="text-xs font-bold bg-slate-700 text-white px-3 py-2 rounded-lg">✓ Confirm Move-Out</button>}
                         {(t.status === "Active" || t.status === "Notice Given") && <button onClick={() => confirmMoveOut(t)} className="text-xs font-bold bg-slate-100 text-slate-700 border border-slate-300 px-3 py-2 rounded-lg">🏚️ Mark Vacant</button>}
-                        {(t.status === "Vacant" || t.status === "Vacated") && <button onClick={async () => { const payload = { ...t, status: "Active", noticeDate: "", expectedMoveOut: "", noticeNotes: "" }; const res = await fetch("/api/tenants", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }); if (res.ok) { const d = await res.json(); setTenants(prev => prev.map(x => x.id === t.id ? d : x)); showToast("Re-activated tenant"); } }} className="text-xs font-bold bg-emerald-600 text-white px-3 py-2 rounded-lg">↩ Re-activate</button>}
+                        {(t.status === "Vacant" || t.status === "Vacated") && <button onClick={async () => { const payload = { ...t, status: "Active", noticeDate: "", expectedMoveOut: "", noticeNotes: "" }; const r = await apiPut<Tenant>("/api/tenants", payload); if (r.ok && r.data) { setTenants(prev => prev.map(x => x.id === t.id ? r.data! : x)); showToast("✓ Re-activated tenant"); } else showToast(`❌ ${r.error}`); }} className="text-xs font-bold bg-emerald-600 text-white px-3 py-2 rounded-lg">↩ Re-activate</button>}
                         <button onClick={() => { setPForm(p => ({ ...p, tenantId: t.id, amount: bal ? String(bal) : "", forMonth: monthFilter })); setActiveTab("payments"); }} className="text-xs font-bold bg-emerald-600 text-white px-3 py-2 rounded-lg">Collect</button>
                         {t.phone && <a href={telLink(t.phone)} className="text-xs font-bold bg-slate-900 text-white px-3 py-2 rounded-lg text-center">📞 Call</a>}
                         {t.phone && <a href={waLink(t.phone, bal > 0 ? generateReminderMessage(t) : generateFullPaymentMessage(t))} target="_blank" rel="noreferrer" className="text-xs font-bold bg-green-500 text-white px-3 py-2 rounded-lg text-center">💬 WhatsApp</a>}
@@ -2361,9 +2315,9 @@ export default function Home() {
                   <h3 className="font-extrabold text-slate-900">Payment Transactions Ledger</h3>
                   <p className="text-xs text-slate-500">{displayedPayments.length} records • Sorted by date • {plotFilter === "all" ? "All Plots" : plotFilter}</p>
                   <div className="flex gap-1.5 mt-2">
-                    {["all", "Pending", "Approved", "Not Approved"].map(sf => (
+                    {["all", "Pending", "Approved"].map(sf => (
                       <button key={sf} onClick={() => setPaymentStatusFilter(sf)} className={`text-[11px] font-bold px-2.5 py-1 rounded-full border ${paymentStatusFilter === sf ? "bg-[#0F3D2E] text-white border-[#0F3D2E]" : "bg-white text-slate-600 border-slate-200"}`}>
-                        {sf === "all" ? "All" : sf === "Pending" ? `⏳ Under Review (${payments.filter(p => isPendingStatus(p.status)).length})` : sf === "Approved" ? `✓ Approved (${payments.filter(p => isApprovedStatus(p.status)).length})` : `✗ Not Approved (${payments.filter(p => isRejectedStatus(p.status)).length})`}
+                        {sf === "all" ? "All" : sf === "Pending" ? `⏳ Pending (${payments.filter(p => p.status === "Pending").length})` : `✓ Approved (${payments.filter(p => p.status !== "Pending").length})`}
                       </button>
                     ))}
                   </div>
@@ -2388,15 +2342,13 @@ export default function Home() {
                         <td className="text-center px-3 py-3">{monthLabel(p.forMonth)}</td>
                         <td className="text-right px-3 py-3 font-extrabold text-emerald-700">{fmt(p.amount)}</td>
                         <td className="px-3 py-3 text-xs">{p.channel}</td>
-                        <td className="px-3 py-3 text-xs font-mono">{p.txnCode || "—"}<div className="mt-1"><StatusPill p={p} small /></div><ReviewMeta p={p} /></td>
+                        <td className="px-3 py-3 text-xs font-mono">{p.txnCode || "—"}<div className="mt-1">{p.status === "Pending" ? <span className="text-[10px] font-extrabold bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded-full">⏳ PENDING</span> : <span className="text-[10px] font-extrabold bg-emerald-100 text-emerald-700 px-1.5 py-0.5 rounded-full">✓ APPROVED</span>}</div></td>
                         <td className="text-center px-3 py-3 whitespace-nowrap">
-                          <div className="flex flex-wrap gap-1 justify-center">
-                          {isPendingStatus(p.status) && (<>
-                            <button onClick={() => openReview(p, "approve")} className="text-xs font-extrabold bg-emerald-600 text-white px-2.5 py-1.5 rounded-lg">✓ Approve</button>
-                            <button onClick={() => openReview(p, "reject")} className="text-xs font-bold bg-red-50 text-red-700 border border-red-200 px-2.5 py-1.5 rounded-lg">✗ Not Approved</button>
-                          </>)}
-                          {!isPendingStatus(p.status) && <button onClick={() => approvePayment(p.id, false)} className="text-xs font-bold bg-slate-100 text-slate-600 px-2.5 py-1.5 rounded-lg" title="Back to Pending / Under Review">↩ Review again</button>}
-                          <StageButtons p={p} compact />
+                          {p.status === "Pending" ? (
+                            <button onClick={() => approvePayment(p.id, true)} className="text-xs font-extrabold bg-emerald-600 text-white px-2.5 py-1.5 rounded-lg mr-1">✓ Approve</button>
+                          ) : (
+                            <button onClick={() => approvePayment(p.id, false)} className="text-xs font-bold bg-slate-100 text-slate-600 px-2.5 py-1.5 rounded-lg mr-1" title="Revert to Pending">↩</button>
+                          )}
                           <button onClick={() => setReceipt(p)} className="text-xs font-bold bg-slate-900 text-white px-2.5 py-1.5 rounded-lg mr-1">Receipt</button>
                           {(() => {
                             const t = tenants.find(x => x.id === p.tenantId);
@@ -2405,7 +2357,6 @@ export default function Home() {
                           })()}
                           <button onClick={() => editPayment(p)} className="text-xs font-bold bg-amber-500 text-[#0F3D2E] px-2.5 py-1.5 rounded-lg mr-1">Edit</button>
                           <button onClick={() => deletePayment(p.id)} className="text-xs font-bold bg-red-50 text-red-700 border border-red-200 px-2.5 py-1.5 rounded-lg">Delete</button>
-                          </div>
                         </td>
                       </tr>
                     ))}
@@ -2440,9 +2391,8 @@ export default function Home() {
                   <input value={codeSearch} onChange={e => setCodeSearch(e.target.value)} placeholder="Search code, sender, phone, house, plot..." className="flex-1 border border-slate-300 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-emerald-500" />
                   <select value={codeStatusFilter} onChange={e => setCodeStatusFilter(e.target.value)} className="border border-slate-300 rounded-xl px-3 py-2.5 text-sm font-semibold outline-none">
                     <option value="all">All statuses</option>
-                    <option value="Pending">⏳ Pending / Under Review</option>
-                    <option value="Approved">✓ Approved / Confirmed</option>
-                    <option value="Not Approved">✗ Not Approved</option>
+                    <option value="Pending">⏳ Pending only</option>
+                    <option value="Approved">✓ Approved only</option>
                   </select>
                   <button onClick={() => { if (!online) { showToast("Go online to export"); return; } window.open("/api/export?type=codes", "_blank"); }} className="bg-emerald-600 text-white text-sm font-bold px-4 py-2.5 rounded-xl">⬇ Export Codes CSV</button>
                   <button onClick={() => setActiveTab("payments")} className="bg-[#0F3D2E] text-white text-sm font-bold px-4 py-2.5 rounded-xl">+ Enter New Code</button>
@@ -2465,11 +2415,11 @@ export default function Home() {
                         <td className="px-3 py-3 whitespace-nowrap">{p.paymentDate}</td>
                         <td className="text-center px-3 py-3">{monthLabel(p.forMonth)}</td>
                         <td className="text-center px-3 py-3 whitespace-nowrap">
-                          <div className="flex flex-wrap gap-1 justify-center mb-1"><StatusPill p={p} small /><StageButtons p={p} compact /></div>
-                          {isPendingStatus(p.status) && (<>
-                            <button onClick={() => openReview(p, "approve")} className="text-xs font-extrabold bg-emerald-600 text-white px-2.5 py-1.5 rounded-lg mr-1">✓ Approve</button>
-                            <button onClick={() => openReview(p, "reject")} className="text-xs font-bold bg-red-50 text-red-700 border border-red-200 px-2.5 py-1.5 rounded-lg mr-1">✗</button>
-                          </>)}
+                          {p.status === "Pending" ? (
+                            <button onClick={() => approvePayment(p.id, true)} className="text-xs font-extrabold bg-emerald-600 text-white px-2.5 py-1.5 rounded-lg mr-1">✓ Approve</button>
+                          ) : (
+                            <span className="text-[10px] font-extrabold bg-emerald-100 text-emerald-700 px-2 py-1 rounded-full mr-1">✓ APPROVED</span>
+                          )}
                           <button onClick={() => { navigator.clipboard.writeText(p.txnCode); showToast(`Copied code ${p.txnCode}`); }} className="text-xs font-bold bg-slate-100 px-2.5 py-1.5 rounded-lg mr-1">📋 Copy</button>
                           {p.phone && <a href={telLink(p.phone)} className="text-xs font-bold bg-slate-900 text-white px-2.5 py-1.5 rounded-lg mr-1">📞 Call</a>}
                           <button onClick={() => setReceipt(p)} className="text-xs font-bold bg-emerald-600 text-white px-2.5 py-1.5 rounded-lg mr-1">Receipt</button>
@@ -2517,7 +2467,7 @@ export default function Home() {
               <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
                 <h3 className="font-extrabold text-slate-900 text-lg">➕ Add Entry — {caretakerPlot}</h3>
                 <p className="text-xs text-slate-500 mt-1">Mobile-friendly. Select house code to auto-fill tenant. Saves to Codes Register automatically.</p>
-                <div className="mt-2 text-[11px] bg-amber-50 border border-amber-200 text-amber-800 rounded-lg p-2">ℹ️ Entries you save here are marked <b>Pending / Under Review</b>. After saving, tap <b>Send "Under Review"</b> to inform the tenant on WhatsApp (opens WhatsApp — you press Send). Once Admin/Landlord confirms, the official receipt button appears.</div>
+                <div className="mt-2 text-[11px] bg-amber-50 border border-amber-200 text-amber-800 rounded-lg p-2">ℹ️ Entries you save here are marked <b>Pending</b> until Admin approves them. Receipts get the official stamp after approval.</div>
                 <form onSubmit={handleCaretakerSubmit} className="mt-4 space-y-3">
                   <div>
                     <label className="text-xs font-bold text-slate-600">House / Unit Code *</label>
@@ -2552,24 +2502,23 @@ export default function Home() {
                       <input type="date" value={caretakerForm.paymentDate} onChange={e => setCaretakerForm({ ...caretakerForm, paymentDate: e.target.value })} className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-3 text-base outline-none" />
                     </div>
                   </div>
-                  <button type="submit" className="w-full bg-amber-500 hover:bg-amber-400 text-[#0F3D2E] font-extrabold py-3.5 rounded-xl text-base">✓ Save Entry (Syncs to Codes Register)</button>
+                  <button type="submit" disabled={caretakerSyncing} className="w-full bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-[#0F3D2E] font-extrabold py-3.5 rounded-xl text-base">{caretakerSyncing ? "☁️ Saving & syncing..." : "✓ Save Entry (Syncs to Codes Register)"}</button>
+                  {(() => {
+                    const unsynced = payments.filter(p => p.plotName === caretakerPlot && String(p.id).startsWith("temp-"));
+                    if (!unsynced.length) return <p className="text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 p-2 rounded-lg text-center">☁️ All entries for this plot are synced to the cloud</p>;
+                    return (
+                      <div className="text-[11px] text-amber-800 bg-amber-50 border border-amber-300 p-2 rounded-lg flex items-center justify-between gap-2">
+                        <span>⏳ <b>{unsynced.length}</b> entr{unsynced.length === 1 ? "y" : "ies"} saved on this device, waiting for cloud sync{unsynced[0]?.syncError ? ` — ${unsynced[0].syncError}` : ""}</span>
+                        <button type="button" onClick={syncPending} disabled={syncing || !online} className="shrink-0 bg-amber-500 text-[#0F3D2E] font-extrabold px-3 py-1.5 rounded-lg disabled:opacity-50">{syncing ? "Syncing…" : "Retry sync now"}</button>
+                      </div>
+                    );
+                  })()}
                   {!online && <p className="text-[11px] text-amber-700 bg-amber-50 p-2 rounded-lg text-center">Offline — will save locally and sync later</p>}
                 </form>
               </div>
 
               {/* Recent entries for this plot only */}
               <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
-                {lastCaretakerEntry && isPendingStatus((payments.find(x => x.id === lastCaretakerEntry.id) || lastCaretakerEntry).status) && (() => { const lp = payments.find(x => x.id === lastCaretakerEntry.id) || lastCaretakerEntry; return (
-                  <div className="mb-4 bg-amber-50 border-2 border-amber-400 rounded-xl p-4">
-                    <div className="text-[11px] font-extrabold uppercase tracking-wider text-amber-700">Stage 1 — code submitted ✓</div>
-                    <div className="font-bold text-sm mt-1">{lp.tenantName} • H{lp.houseNo} • {fmt(lp.amount)} • {lp.txnCode || "no code"}</div>
-                    <div className="text-xs text-amber-800 mt-1">Status: <b>Pending / Under Review</b>. Tap below to open WhatsApp with the "under review" message — you press Send yourself.</div>
-                    <div className="flex gap-2 mt-3 flex-wrap">
-                      <StageButtons p={lp} />
-                      <button onClick={() => setLastCaretakerEntry(null)} className="text-xs font-bold bg-white border border-amber-300 px-3 py-2 rounded-lg">Dismiss</button>
-                    </div>
-                  </div>
-                ); })()}
                 <div className="flex justify-between items-center">
                   <h3 className="font-extrabold text-slate-900">Recent Entries — {caretakerPlot}</h3>
                   <span className="text-xs bg-amber-100 text-amber-800 font-bold px-2 py-1 rounded-full">{caretakerPayments.length} total</span>
@@ -2584,7 +2533,9 @@ export default function Home() {
                       <div className="text-right shrink-0">
                         <div className="font-extrabold text-emerald-700">{fmt(p.amount)}</div>
                         <div className="text-[11px] text-slate-400">{p.receiptCode}</div>
-                        <div className="mt-1 flex flex-col items-end gap-1"><StatusPill p={p} small /><StageButtons p={p} compact /></div>
+                        {String(p.id).startsWith("temp-") ? (
+                          <span className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded-full ${p.syncState === "failed" ? "bg-red-100 text-red-700" : "bg-slate-200 text-slate-700"}`} title={p.syncError || "Waiting for cloud"}>{p.syncState === "failed" ? "📱 On device • retry pending" : "📱 Syncing…"}</span>
+                        ) : p.status === "Pending" ? <span className="text-[10px] font-extrabold bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded-full">☁️ Synced • ⏳ Awaiting approval</span> : <span className="text-[10px] font-extrabold bg-emerald-100 text-emerald-700 px-1.5 py-0.5 rounded-full">☁️ Synced • ✓ Approved</span>}
                       </div>
                     </div>
                   ))}
@@ -2648,49 +2599,6 @@ export default function Home() {
               </div>
             </div>
 
-            {(() => {
-              const scoped = payments.filter(p => (landlordPlot === "all" || p.plotName === landlordPlot) && p.forMonth === monthFilter);
-              const pendingScoped = scoped.filter(p => isPendingStatus(p.status));
-              const recentlyApproved = lastApproved.map(lp => payments.find(x => x.id === lp.id) || lp).filter(p => isApprovedStatus(p.status) && (landlordPlot === "all" || p.plotName === landlordPlot));
-              return (
-                <div className="space-y-3 no-print">
-                  <div className={`rounded-2xl p-5 shadow-sm border-2 ${pendingScoped.length ? "bg-amber-50 border-amber-400" : "bg-emerald-50 border-emerald-200"}`}>
-                    <div className="flex flex-col sm:flex-row justify-between gap-3 sm:items-center">
-                      <div>
-                        <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">Landlord review — Stage 2</div>
-                        <h4 className="font-extrabold text-slate-900 mt-0.5">{pendingScoped.length ? `${pendingScoped.length} payment(s) awaiting your confirmation • ${fmt(pendingScoped.reduce((x, p) => x + p.amount, 0))}` : "All payments for this period are confirmed ✓"}</h4>
-                        <p className="text-xs text-slate-600 mt-0.5">Confirming marks them <b>Approved / Confirmed</b>, applies the official stamp and includes them in your payout. Tenants are notified only when someone taps the WhatsApp button — never automatically.</p>
-                      </div>
-                      {pendingScoped.length > 0 && <button onClick={() => batchApprove(pendingScoped, `Confirmed by landlord — ${landlordPlot === "all" ? "all plots" : landlordPlot}, ${monthLabel(monthFilter)}`)} className="bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold px-5 py-3 rounded-xl text-sm shrink-0">✓ Confirm & Approve All Payments Received ({pendingScoped.length})</button>}
-                    </div>
-                    {pendingScoped.length > 0 && (
-                      <div className="mt-3 divide-y divide-amber-200/60">
-                        {pendingScoped.map(p => (
-                          <div key={p.id} className="py-2 flex flex-col sm:flex-row sm:items-center gap-2 text-sm">
-                            <div className="flex-1"><b>{p.tenantName}</b> • H{p.houseNo} • {p.plotName} • {fmt(p.amount)} • <span className="font-mono text-xs">{p.txnCode || "no code"}</span> • {p.paymentDate}</div>
-                            <div className="flex gap-1.5 flex-wrap"><button onClick={() => openReview(p, "approve")} className="text-xs font-extrabold bg-emerald-600 text-white px-3 py-1.5 rounded-lg">✓ Confirm</button><button onClick={() => openReview(p, "reject")} className="text-xs font-bold bg-white border border-red-300 text-red-700 px-3 py-1.5 rounded-lg">✗ Not Approved</button></div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                  {recentlyApproved.length > 0 && (
-                    <div className="bg-white rounded-2xl border-2 border-green-300 p-4 shadow-sm">
-                      <div className="flex justify-between items-center gap-2"><h4 className="font-extrabold text-green-800 text-sm">✅ Confirmed — send each tenant their receipt (one tap, WhatsApp opens)</h4><button onClick={() => setLastApproved([])} className="text-xs font-bold bg-slate-100 px-3 py-1.5 rounded-lg">Clear</button></div>
-                      <div className="mt-2 divide-y divide-slate-100">
-                        {recentlyApproved.map(p => (
-                          <div key={p.id} className="py-2 flex flex-col sm:flex-row sm:items-center gap-2 text-sm">
-                            <div className="flex-1"><b>{p.tenantName}</b> • H{p.houseNo} • {fmt(p.amount)} • {p.phone || "no phone"}</div>
-                            <StageButtons p={p} />
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              );
-            })()}
-
             <div id="landlord-print" className="space-y-4">
               <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
                 <div className="text-center border-b-2 border-[#0F3D2E] pb-4">
@@ -2727,7 +2635,7 @@ export default function Home() {
                           <td className="text-right px-3 py-3 text-emerald-700 font-semibold">{fmt(r.paid)}</td>
                           <td className="text-right px-3 py-3 text-red-600 font-semibold">{fmt(r.balance)}</td>
                           <td className="text-center px-3 py-3"><span className={`text-xs font-bold px-2 py-1 rounded-full ${r.status === "Paid" ? "bg-emerald-100 text-emerald-700" : r.status === "Partial" ? "bg-amber-100 text-amber-700" : r.status === "Unpaid" ? "bg-red-100 text-red-700" : "bg-violet-100 text-violet-700"}`}>{r.status}</span></td>
-                          <td className="px-3 py-3 font-mono text-xs">{r.latestCode}{(() => { const lp = payments.filter(p => p.tenantId === r.tenant.id && p.forMonth === monthFilter); if (!lp.length) return null; const anyPending = lp.some(p => isPendingStatus(p.status)); const allRejected = lp.every(p => isRejectedStatus(p.status)); return <div className="mt-0.5">{anyPending ? <span className="text-[10px] font-extrabold bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded-full">⏳ Under review</span> : allRejected ? <span className="text-[10px] font-extrabold bg-red-100 text-red-700 px-1.5 py-0.5 rounded-full">✗ Not approved</span> : <span className="text-[10px] font-extrabold bg-emerald-100 text-emerald-700 px-1.5 py-0.5 rounded-full">✓ Confirmed</span>}</div>; })()}</td>
+                          <td className="px-3 py-3 font-mono text-xs">{r.latestCode}{(() => { const lp = payments.filter(p => p.tenantId === r.tenant.id && p.forMonth === monthFilter); if (!lp.length) return null; const anyPending = lp.some(p => p.status === "Pending"); return <div className="mt-0.5">{anyPending ? <span className="text-[10px] font-extrabold bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded-full">⏳ Awaiting approval</span> : <span className="text-[10px] font-extrabold bg-emerald-100 text-emerald-700 px-1.5 py-0.5 rounded-full">✓ Approved</span>}</div>; })()}</td>
                         </tr>
                       ))}
                       {landlordUnitRows.length === 0 && <tr><td colSpan={8} className="text-center py-8 text-slate-400">No units in selection</td></tr>}
@@ -2744,14 +2652,14 @@ export default function Home() {
                   <div className="flex justify-between bg-red-50 p-3 rounded-xl"><span>Penalties applied this month (info)</span><b>{fmt(landlordStats.penalties)}</b></div>
                   <div className="flex justify-between bg-emerald-50 border border-emerald-200 p-4 rounded-xl text-base"><span className="font-bold">Net landlord payout</span><b className="text-emerald-800 text-lg">{fmt(landlordStats.payout)}</b></div>
                   <div className="bg-slate-900 text-white p-4 rounded-xl">
-                    <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Agency Commission Payout Account</div>
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-amber-300">Agency Commission Payout Account</div>
                     <div className="font-extrabold mt-1">{landlordStats.payoutInfo.bank} • Paybill {landlordStats.payoutInfo.paybill} • Account {landlordStats.payoutInfo.account}</div>
-                    <div className="text-sm text-slate-300">Account Name: {landlordStats.payoutInfo.name}</div>
-                    <div className="text-[11px] text-slate-400 mt-1">Commission is remitted to this account. Edit per-plot in Plots tab, or global defaults in Backup & Settings.</div>
+                    <div className="text-sm text-slate-300">Name: {landlordStats.payoutInfo.name} • Agency fee ({landlordStats.feePct}%) = {fmt(landlordStats.fee)}</div>
+                    <div className="text-[11px] text-slate-400 mt-1">Edit per-plot payout details in Plots tab, or global defaults in Backup & Settings.</div>
                   </div>
                 </div>
                 {(() => {
-                  const approvedCollected = payments.filter(p => (landlordPlot === "all" || p.plotName === landlordPlot) && p.forMonth === monthFilter && isApprovedStatus(p.status)).reduce((x, p) => x + p.amount, 0);
+                  const approvedCollected = payments.filter(p => (landlordPlot === "all" || p.plotName === landlordPlot) && p.forMonth === monthFilter && p.status !== "Pending").reduce((x, p) => x + p.amount, 0);
                   const pendingCollected = payments.filter(p => (landlordPlot === "all" || p.plotName === landlordPlot) && p.forMonth === monthFilter && p.status === "Pending").reduce((x, p) => x + p.amount, 0);
                   return approvedCollected > 0 ? (
                     <div className="mt-5 flex items-center justify-between gap-3">
@@ -2770,18 +2678,22 @@ export default function Home() {
 
         {/* APPROVALS TAB — approve codes sent by caretakers */}
         {activeTab === "approvals" && (() => {
-          const pendingAll = payments.filter(p => isPendingStatus(p.status)).sort((a, b) => b.paymentDate.localeCompare(a.paymentDate));
+          const pendingAll = payments.filter(p => p.status === "Pending").sort((a, b) => b.paymentDate.localeCompare(a.paymentDate));
           const pendingByPlot = uniquePlots.map(name => ({ plot: name, items: pendingAll.filter(p => p.plotName === name) })).filter(g => g.items.length > 0);
-          const approvedToday = payments.filter(p => isApprovedStatus(p.status) && p.approvedAt && String(p.approvedAt).slice(0, 10) === todayISO());
-          const rejectedRecent = payments.filter(p => isRejectedStatus(p.status)).sort((a, b) => String(b.reviewedAt || "").localeCompare(String(a.reviewedAt || ""))).slice(0, 10);
-          const approveAll = async (items: Payment[]) => batchApprove(items, "Batch approval after landlord review");
+          const approvedToday = payments.filter(p => p.status !== "Pending" && p.approvedAt && String(p.approvedAt).slice(0, 10) === todayISO());
+          const approveAll = async (items: Payment[]) => {
+            if (!items.length) return;
+            if (!confirm(`Approve all ${items.length} pending payment(s)?`)) return;
+            for (const it of items) { await approvePayment(it.id, true); }
+            showToast(`Approved ${items.length} payment(s) — stamps applied`);
+          };
           return (
             <div className="space-y-4 mt-4 pb-10">
               <div className="bg-[#0F3D2E] text-white rounded-2xl p-5 shadow-sm flex flex-col sm:flex-row justify-between gap-3 items-start sm:items-center">
                 <div>
                   <div className="text-[11px] font-bold uppercase tracking-wider text-amber-300">Admin Approval Gate</div>
                   <h3 className="font-extrabold text-xl mt-1">✅ Approve Codes from Caretakers</h3>
-                  <p className="text-xs text-emerald-200 mt-0.5">Caretaker entries arrive as <b className="text-white">Pending / Under Review</b>. Stage 1: tap <b className="text-white">Send "Under Review"</b> to inform the tenant. Stage 2: after review with the landlord, <b className="text-white">Approve</b> (or mark <b className="text-white">Not Approved</b>) — then tap <b className="text-white">Send Confirmation / Receipt</b>. Nothing is ever sent automatically.</p>
+                  <p className="text-xs text-emerald-200 mt-0.5">Caretaker entries arrive here as <b className="text-white">Pending</b>. Approve to stamp receipts, include in landlord payout & Money Collected.</p>
                 </div>
                 <div className="flex gap-2 flex-wrap">
                   <div className="bg-white/10 border border-white/20 rounded-xl px-4 py-2 text-center"><div className="text-2xl font-extrabold text-amber-300">{pendingAll.length}</div><div className="text-[10px] uppercase font-bold text-emerald-200">Pending</div></div>
@@ -2810,16 +2722,14 @@ export default function Home() {
                             <div className="flex flex-wrap items-center gap-2"><span className="font-extrabold">{p.tenantName}</span><span className="text-xs text-slate-500">House {p.houseNo} • {p.phone || "no phone"}</span>{dupCode && <span className="text-[10px] font-extrabold bg-red-100 text-red-700 px-2 py-0.5 rounded-full">⚠ DUPLICATE CODE</span>}</div>
                             <div className="text-xs text-slate-600 mt-1">Code <span className="font-mono font-bold bg-slate-900 text-white px-1.5 py-0.5 rounded">{p.txnCode || "— no code —"}</span> • {p.channel} • {p.paymentDate} • For {monthLabel(p.forMonth)} • Receipt {p.receiptCode}</div>
                             {t && <div className="text-[11px] text-slate-500 mt-1">Tenant due {fmt(due)} • paid so far {fmt(paid)} (incl. this) • balance {fmt(Math.max(0, due - paid))}</div>}
-                            <div className="mt-1">{p.notifiedUnderReviewAt ? <span className="text-[10px] font-bold text-emerald-700">✓ "Under Review" message sent {new Date(p.notifiedUnderReviewAt).toLocaleString("en-KE", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</span> : <span className="text-[10px] font-bold text-amber-700">Stage 1 not yet sent — tap Send "Under Review"</span>}</div>
                           </div>
                           <div className="text-right shrink-0"><div className="text-xl font-extrabold text-emerald-700">{fmt(p.amount)}</div></div>
-                          <div className="flex gap-1.5 shrink-0 flex-wrap items-center">
-                            <StageButtons p={p} />
-                            <button onClick={() => openReview(p, "approve")} className="text-xs font-extrabold bg-emerald-600 text-white px-3 py-2 rounded-lg">✓ Approve</button>
-                            <button onClick={() => openReview(p, "reject")} className="text-xs font-bold bg-red-50 text-red-700 border border-red-200 px-3 py-2 rounded-lg">✗ Not Approved</button>
+                          <div className="flex gap-1.5 shrink-0 flex-wrap">
+                            <button onClick={() => approvePayment(p.id, true)} className="text-xs font-extrabold bg-emerald-600 text-white px-3 py-2 rounded-lg">✓ Approve</button>
                             <button onClick={() => setReceipt(p)} className="text-xs font-bold bg-slate-900 text-white px-3 py-2 rounded-lg">Receipt</button>
                             <button onClick={() => editPayment(p)} className="text-xs font-bold bg-amber-500 text-[#0F3D2E] px-3 py-2 rounded-lg">Edit</button>
                             {p.phone && <a href={telLink(p.phone)} className="text-xs font-bold bg-slate-100 px-3 py-2 rounded-lg">📞</a>}
+                            <button onClick={() => deletePayment(p.id)} className="text-xs font-bold bg-red-50 text-red-700 border border-red-200 px-3 py-2 rounded-lg">Reject</button>
                           </div>
                         </div>
                       );
@@ -2835,45 +2745,10 @@ export default function Home() {
                 </div>
               )}
 
-              {(lastApproved.length > 0 || approvedToday.length > 0) && (() => {
-                const list = (lastApproved.length ? lastApproved : approvedToday).map(lp => payments.find(x => x.id === lp.id) || lp).filter(p => isApprovedStatus(p.status));
-                const unsent = list.filter(p => !p.notifiedConfirmedAt);
-                return (
-                  <div className="bg-white rounded-2xl border-2 border-green-300 p-5 shadow-sm">
-                    <div className="flex flex-col sm:flex-row justify-between gap-2 sm:items-center">
-                      <div>
-                        <h4 className="font-extrabold text-green-800">✅ Stage 2 — Send Confirmation / Receipt (WhatsApp)</h4>
-                        <p className="text-xs text-slate-500 mt-0.5">{list.length} approved • {unsent.length} receipt(s) not yet sent. Each button opens WhatsApp — you tap Send yourself.</p>
-                      </div>
-                      {lastApproved.length > 0 && <button onClick={() => setLastApproved([])} className="text-xs font-bold bg-slate-100 px-3 py-2 rounded-lg">Clear list</button>}
-                    </div>
-                    <div className="mt-3 divide-y divide-slate-100">
-                      {list.map(p => (
-                        <div key={p.id} className="py-2.5 flex flex-col sm:flex-row sm:items-center gap-2">
-                          <div className="flex-1 min-w-0"><div className="font-bold text-sm truncate">{p.tenantName} <span className="text-slate-400 font-normal">• H{p.houseNo} • {p.plotName}</span></div><div className="text-[11px] text-slate-500">{fmt(p.amount)} • {p.txnCode || "no code"} • {p.phone || "no phone"} • reviewed by {p.reviewedBy || reviewerName}</div></div>
-                          <div className="flex gap-1.5 flex-wrap items-center">
-                            <StageButtons p={p} />
-                            <button onClick={() => setReceipt(p)} className="text-xs font-bold bg-slate-900 text-white px-3 py-2 rounded-lg">Receipt</button>
-                            <button onClick={() => approvePayment(p.id, false)} className="text-xs font-bold bg-slate-100 text-slate-500 px-2 py-2 rounded-lg" title="Undo approval">↩</button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                );
-              })()}
-
-              {rejectedRecent.length > 0 && (
-                <div className="bg-white rounded-2xl border border-red-200 p-4 shadow-sm">
-                  <h4 className="font-extrabold text-red-700 text-sm">✗ Not Approved ({rejectedRecent.length}) — no confirmation receipts sent</h4>
-                  <div className="mt-2 divide-y divide-slate-100">
-                    {rejectedRecent.map(p => (
-                      <div key={p.id} className="py-2 flex flex-col sm:flex-row sm:items-center gap-2 text-sm">
-                        <div className="flex-1"><b>{p.tenantName}</b> • H{p.houseNo} • {p.plotName} • {fmt(p.amount)} • {p.txnCode || "no code"}<ReviewMeta p={p} /></div>
-                        <div className="flex gap-1.5 flex-wrap"><StageButtons p={p} compact /><button onClick={() => approvePayment(p.id, false)} className="text-xs font-bold bg-slate-100 px-2.5 py-1.5 rounded-lg">↩ Review again</button><button onClick={() => openReview(p, "approve")} className="text-xs font-bold bg-emerald-600 text-white px-2.5 py-1.5 rounded-lg">✓ Approve instead</button></div>
-                      </div>
-                    ))}
-                  </div>
+              {approvedToday.length > 0 && (
+                <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+                  <h4 className="font-extrabold text-slate-900 text-sm">Approved today ({approvedToday.length})</h4>
+                  <div className="mt-2 flex flex-wrap gap-2">{approvedToday.map(p => <span key={p.id} className="text-[11px] bg-emerald-50 border border-emerald-200 text-emerald-800 px-2 py-1 rounded-full">{p.tenantName} • H{p.houseNo} • {fmt(p.amount)} <button onClick={() => approvePayment(p.id, false)} className="ml-1 text-slate-400 hover:text-red-600" title="Undo">↩</button></span>)}</div>
                 </div>
               )}
             </div>
@@ -2904,7 +2779,7 @@ export default function Home() {
                 <div className="bg-emerald-50 rounded-2xl border border-emerald-200 p-4"><div className="text-[11px] font-bold uppercase text-emerald-600">✅ Approved Collected</div><div className="text-xl font-extrabold mt-1 text-emerald-800">{fmt(moneyTotals.approved)}</div><div className="text-[11px] text-emerald-600 mt-0.5">Ready for landlord payout</div></div>
                 <div className="bg-amber-50 rounded-2xl border border-amber-200 p-4"><div className="text-[11px] font-bold uppercase text-amber-600">⏳ Pending Approval</div><div className="text-xl font-extrabold mt-1 text-amber-800">{fmt(moneyTotals.pending)}</div><div className="text-[11px] text-amber-600 mt-0.5">Awaiting Admin approval</div></div>
                 <div className="bg-slate-50 rounded-2xl border border-slate-200 p-4"><div className="text-[11px] font-bold uppercase text-slate-400">Agent Fee ({moneyTotals.feePct}%)</div><div className="text-xl font-extrabold mt-1 text-amber-700">{fmt(moneyTotals.fee)}</div><div className="text-[11px] text-slate-500 mt-0.5">Mgmt / agency deduction</div></div>
-                <div className="bg-slate-900 rounded-2xl p-4 text-white"><div className="text-[11px] font-bold uppercase text-slate-400">Net to Landlord</div><div className="text-xl font-extrabold mt-1">{fmt(moneyTotals.payout)}</div><div className="text-[11px] text-emerald-300 mt-0.5">{moneyTotals.payoutInfo.bank} • {moneyTotals.payoutInfo.paybill} • {moneyTotals.payoutInfo.account}</div></div>
+                <div className="bg-slate-900 rounded-2xl p-4 text-white"><div className="text-[11px] font-bold uppercase text-slate-400">Net to Landlord</div><div className="text-xl font-extrabold mt-1">{fmt(moneyTotals.payout)}</div><div className="text-[11px] text-emerald-300 mt-0.5">Agent fee → {moneyTotals.payoutInfo.bank} {moneyTotals.payoutInfo.paybill} • Acc {moneyTotals.payoutInfo.account}</div></div>
               </div>
 
               {/* Hard-copy report (prints clean) */}
@@ -2930,7 +2805,7 @@ export default function Home() {
                         <td className="px-3 py-2">{r.tenant.houseNo}</td>
                         <td className="text-right px-3 py-2 font-bold">{fmt(r.paid)}</td>
                         <td className="px-3 py-2 font-mono text-xs">{r.latest?.txnCode || "—"}</td>
-                        <td className="text-center px-3 py-2"><span className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${r.latest && isApprovedStatus(r.latest.status) ? "bg-emerald-100 text-emerald-700" : r.latest && isRejectedStatus(r.latest.status) ? "bg-red-100 text-red-700" : "bg-amber-100 text-amber-700"}`}>{r.latest ? statusLabel(r.latest.status) : "—"}</span></td>
+                        <td className="text-center px-3 py-2"><span className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${r.latest && r.latest.status !== "Pending" ? "bg-emerald-100 text-emerald-700" : "bg-amber-100 text-amber-700"}`}>{r.latest && r.latest.status !== "Pending" ? "Approved" : "Pending"}</span></td>
                       </tr>
                     ))}
                     {moneyRows.length === 0 && <tr><td colSpan={5} className="text-center py-8 text-slate-400">No payments recorded this month</td></tr>}
@@ -2943,7 +2818,7 @@ export default function Home() {
                   <div className="flex justify-between bg-amber-50 p-3 rounded-xl"><span>Agent Fee ({moneyTotals.feePct}%)</span><b className="text-amber-800">− {fmt(moneyTotals.fee)}</b></div>
                   <div className="flex justify-between bg-red-50 p-3 rounded-xl"><span>Penalties / Deductions</span><b>{fmt(moneyTotals.penalties)}</b></div>
                   <div className="flex justify-between bg-emerald-50 border border-emerald-200 p-4 rounded-xl text-base"><span className="font-bold">Net Remittance to Landlord</span><b className="text-emerald-800 text-lg">{fmt(moneyTotals.payout)}</b></div>
-                  <div className="bg-slate-900 text-white p-4 rounded-xl text-center"><div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Agency Commission Payout Account</div><div className="font-extrabold mt-1">{moneyTotals.payoutInfo.bank} • Paybill {moneyTotals.payoutInfo.paybill} • Account {moneyTotals.payoutInfo.account}</div><div className="text-sm text-slate-300">{moneyTotals.payoutInfo.name}</div></div>
+                  <div className="bg-slate-900 text-white p-4 rounded-xl text-center"><div className="text-[11px] font-bold uppercase tracking-wider text-amber-300">Agency Commission Payout Account</div><div className="font-extrabold mt-1">{moneyTotals.payoutInfo.bank} • Paybill {moneyTotals.payoutInfo.paybill} • Account {moneyTotals.payoutInfo.account}</div><div className="text-sm text-slate-300">Name: {moneyTotals.payoutInfo.name} • Agent fee ({moneyTotals.feePct}%) = {fmt(moneyTotals.fee)}</div></div>
                 </div>
 
                 {moneyTotals.approved > 0 ? (
@@ -3065,7 +2940,7 @@ export default function Home() {
                   <input value={newPlot.location} onChange={e => setNewPlot({ ...newPlot, location: e.target.value })} className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-2.5 text-sm outline-none" />
                 </div>
                 <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2">
-                  <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">💼 Agency Commission Payout Account (per plot)</div>
+                  <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">🏦 Agency Commission Payout Account (per plot)</div>
                   <div className="grid grid-cols-2 gap-2">
                     <div><label className="text-[11px] font-bold text-slate-600">Bank</label><input value={newPlot.landlordBank} onChange={e => setNewPlot({ ...newPlot, landlordBank: e.target.value })} className="mt-1 w-full border border-slate-300 rounded-lg px-2 py-2 text-sm outline-none bg-white" /></div>
                     <div><label className="text-[11px] font-bold text-slate-600">Paybill</label><input value={newPlot.landlordPaybill} onChange={e => setNewPlot({ ...newPlot, landlordPaybill: e.target.value })} className="mt-1 w-full border border-slate-300 rounded-lg px-2 py-2 text-sm outline-none bg-white" /></div>
@@ -3203,7 +3078,7 @@ export default function Home() {
                     <button type="button" onClick={() => setSForm({ ...sForm, reminderTemplate: DEFAULT_REMINDER })} className="text-[11px] font-bold text-orange-700 bg-orange-50 px-2 py-1 rounded-full mt-1">Reset to Default Reminder</button>
                   </div>
                   <div className="bg-slate-900 text-white rounded-xl p-3 space-y-3">
-                    <div className="text-xs font-extrabold uppercase tracking-wider text-slate-300">💼 Agency Commission Payout Account (Global Defaults)</div>
+                    <div className="text-xs font-extrabold uppercase tracking-wider text-slate-300">🏦 Agency Commission Payout Account (Global Defaults)</div>
                     <div className="grid grid-cols-2 gap-3">
                       <div><label className="text-xs font-bold text-slate-300">Bank</label><input value={sForm.landlordBank || ""} onChange={e => setSForm({ ...sForm, landlordBank: e.target.value })} placeholder="Equity Bank" className="mt-1 w-full border border-slate-600 rounded-xl px-3 py-2.5 text-sm outline-none bg-slate-800 text-white" /></div>
                       <div><label className="text-xs font-bold text-slate-300">Paybill</label><input value={sForm.landlordPaybill || ""} onChange={e => setSForm({ ...sForm, landlordPaybill: e.target.value })} placeholder="247247" className="mt-1 w-full border border-slate-600 rounded-xl px-3 py-2.5 text-sm outline-none bg-slate-800 text-white" /></div>
@@ -3255,8 +3130,8 @@ export default function Home() {
                               const el = document.getElementById(`pin-${plotName}`) as HTMLInputElement;
                               const pin = (el?.value || "1234").replace(/\D/g, "").slice(0, 4) || "1234";
                               if (!pl) return;
-                              const res = await fetch("/api/plots", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: pl.id, name: pl.name, location: pl.location, landlordBank: pl.landlordBank, landlordPaybill: pl.landlordPaybill, landlordAccount: pl.landlordAccount, landlordName: pl.landlordName, managementFeePercent: pl.managementFeePercent, caretakerPin: pin }) });
-                              if (res.ok) { const updated = await res.json(); setPlots(prev => prev.map(x => x.id === pl.id ? updated : x)); showToast(`PIN updated for ${plotName}`); }
+                              const r = await apiPut<Plot>("/api/plots", { id: pl.id, name: pl.name, location: pl.location, landlordBank: pl.landlordBank, landlordPaybill: pl.landlordPaybill, landlordAccount: pl.landlordAccount, landlordName: pl.landlordName, managementFeePercent: pl.managementFeePercent, caretakerPin: pin });
+                              if (r.ok && r.data) { setPlots(prev => prev.map(x => x.id === pl.id ? r.data! : x)); showToast(`✓ PIN updated for ${plotName}`); } else showToast(`❌ ${r.error}`);
                             }} className="bg-slate-900 text-white font-bold px-3 py-2 rounded-lg text-xs">Save PIN</button>
                             <button onClick={() => copyRoleLink("caretaker", plotName)} className="bg-amber-500 text-[#0F3D2E] font-bold px-3 py-2 rounded-lg text-xs">📋 Copy Link</button>
                             <a href={roleShareLink("caretaker", plotName)} target="_blank" rel="noreferrer" className="bg-white border border-amber-300 font-bold px-3 py-2 rounded-lg text-xs">Open</a>
@@ -3342,8 +3217,7 @@ export default function Home() {
                 <h2 className="font-extrabold text-lg text-[#0F3D2E] mt-2">{settings.agencyName}</h2>
                 <p className="text-xs text-slate-500">{settings.location} • {settings.managerName} • {settings.phone}</p>
                 <span className="inline-block mt-2 bg-emerald-100 text-emerald-700 text-xs font-bold px-3 py-1 rounded-full">OFFICIAL RENT RECEIPT</span>
-                {isPendingStatus(receipt.status) && <div className="mt-2"><span className="inline-block bg-amber-100 text-amber-800 border border-amber-300 text-[11px] font-extrabold px-3 py-1 rounded-full tracking-wider">⏳ PENDING / UNDER REVIEW — AWAITING LANDLORD REVIEW</span></div>}
-                {isRejectedStatus(receipt.status) && <div className="mt-2"><span className="inline-block bg-red-100 text-red-800 border border-red-300 text-[11px] font-extrabold px-3 py-1 rounded-full tracking-wider">✗ NOT APPROVED — NOT A VALID RECEIPT</span>{receipt.reviewNotes && <div className="text-[11px] text-red-700 mt-1">{receipt.reviewNotes}</div>}</div>}
+                {receipt.status === "Pending" && <div className="mt-2"><span className="inline-block bg-amber-100 text-amber-800 border border-amber-300 text-[11px] font-extrabold px-3 py-1 rounded-full tracking-wider">⏳ AWAITING ADMIN APPROVAL</span></div>}
               </div>
               <div className="mt-4 space-y-2 text-sm">
                 <div className="flex justify-between"><span className="text-slate-500">Receipt No.</span><b>{receipt.receiptCode}</b></div>
@@ -3378,7 +3252,7 @@ export default function Home() {
                   );
                 })()}
                 {receipt.notes && <div className="text-xs bg-slate-50 p-3 rounded-lg mt-3"><b>Notes:</b> {receipt.notes}</div>}
-                {isApprovedStatus(receipt.status) ? (
+                {receipt.status !== "Pending" ? (
                   <div className="mt-4 flex items-center justify-between gap-3">
                     <div className="text-[11px] text-slate-500"><div className="font-bold text-emerald-700">✓ APPROVED</div><div>{receipt.approvedAt ? new Date(receipt.approvedAt).toLocaleDateString("en-KE", { day: "numeric", month: "short", year: "numeric" }) : receipt.paymentDate}</div><div>{settings.managerName}</div></div>
                     <img src={stampSrc} alt="Official Stamp" className="w-28 h-28 object-contain rotate-[-10deg] opacity-90" />
@@ -3391,9 +3265,7 @@ export default function Home() {
             </div>
             <div className="no-print flex flex-wrap gap-2 p-4 border-t border-slate-100 bg-slate-50 rounded-b-2xl">
               <button onClick={() => window.print()} className="flex-1 bg-[#0F3D2E] text-white font-bold py-2.5 rounded-xl text-sm">🖨 Print Receipt</button>
-              {(() => { const live = payments.find(x => x.id === receipt.id) || receipt; return <StageButtons p={live} />; })()}
-              {isPendingStatus(receipt.status) && !isRestrictedRole && <button onClick={() => { setReceipt(null); openReview(receipt, "approve"); }} className="bg-emerald-600 text-white font-bold px-3 py-2.5 rounded-xl text-sm">✓ Approve</button>}
-              <button onClick={() => copyWhatsApp(receipt)} className="bg-slate-100 text-slate-700 font-bold px-3 py-2.5 rounded-xl text-sm">📋 Copy text</button>
+              <button onClick={() => copyWhatsApp(receipt)} className="flex-1 bg-green-500 text-white font-bold py-2.5 rounded-xl text-sm">💬 Copy WhatsApp</button>
               {(() => {
                 const t = tenants.find(x => x.id === receipt.tenantId);
                 const full = t ? isFullyPaid(t, receipt.forMonth) : false;
@@ -3455,53 +3327,6 @@ export default function Home() {
                 <button onClick={() => { const w = window.open("", "_blank"); if (w) { w.document.write(`<pre style="font-family:sans-serif;padding:20px;white-space:pre-wrap">${remText.replace(/</g, "&lt;")}</pre>`); w.document.close(); w.print(); } }} className="bg-white border-2 border-slate-300 font-bold py-3 rounded-xl text-sm">🖨 Print Reminder</button>
               </div>
               <p className="text-[11px] text-slate-400 mt-3 text-center">Tip: Edit the reminder template in Backup & Settings to customize all future reminders.</p>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Review (Approve / Not Approved) Modal */}
-      {reviewTarget && (
-        <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4" onClick={() => setReviewTarget(null)}>
-          <div className="bg-white rounded-2xl max-w-md w-full shadow-2xl" onClick={e => e.stopPropagation()}>
-            <div className={`p-5 border-b rounded-t-2xl ${reviewTarget.action === "approve" ? "bg-emerald-50 border-emerald-100" : "bg-red-50 border-red-100"}`}>
-              <h3 className={`font-extrabold text-lg ${reviewTarget.action === "approve" ? "text-emerald-800" : "text-red-800"}`}>{reviewTarget.action === "approve" ? "✓ Approve / Confirm Payment" : "✗ Mark Not Approved"}</h3>
-              <p className="text-xs text-slate-600 mt-0.5">{reviewTarget.payment.tenantName} • H{reviewTarget.payment.houseNo} • {reviewTarget.payment.plotName} • {fmt(reviewTarget.payment.amount)} • {reviewTarget.payment.txnCode || "no code"}</p>
-            </div>
-            <div className="p-5 space-y-3">
-              <div className="text-xs bg-slate-50 rounded-lg p-2 text-slate-600">Reviewed by: <b>{reviewerName}</b> • {new Date().toLocaleString("en-KE", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</div>
-              <div><label className="text-xs font-bold text-slate-600">Review notes {reviewTarget.action === "reject" ? "(reason — recommended)" : "(optional)"}</label><textarea value={reviewNotesInput} onChange={e => setReviewNotesInput(e.target.value)} placeholder={reviewTarget.action === "approve" ? "e.g. Confirmed with landlord on phone" : "e.g. Code not found in paybill statement"} className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-2.5 text-sm outline-none min-h-[80px]" /></div>
-              <div className="text-[11px] text-slate-500">{reviewTarget.action === "approve" ? "After approving, a one-tap “Send Confirmation / Receipt (WhatsApp)” button appears — nothing is sent automatically." : "Not Approved payments are excluded from balances, payouts and the stamp. No confirmation receipt is sent."}</div>
-              <div className="flex gap-2 pt-1">
-                <button onClick={submitReview} className={`flex-1 text-white font-extrabold py-3 rounded-xl text-sm ${reviewTarget.action === "approve" ? "bg-emerald-600" : "bg-red-600"}`}>{reviewTarget.action === "approve" ? "✓ Approve / Confirm" : "✗ Mark Not Approved"}</button>
-                <button onClick={() => setReviewTarget(null)} className="px-5 bg-slate-100 font-bold rounded-xl text-sm">Cancel</button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* In-app Notifications panel */}
-      {showNotifs && (
-        <div className="fixed inset-0 bg-black/40 z-50 flex items-start justify-end p-4" onClick={() => setShowNotifs(false)}>
-          <div className="bg-white rounded-2xl w-full max-w-md max-h-[85vh] overflow-y-auto shadow-2xl mt-16" onClick={e => e.stopPropagation()}>
-            <div className="p-4 border-b border-slate-100 flex justify-between items-center sticky top-0 bg-white rounded-t-2xl">
-              <div><h3 className="font-extrabold text-slate-900">🔔 Notifications</h3><p className="text-[11px] text-slate-500">{notifications.filter(n => !n.read).length} unread • persisted in cloud</p></div>
-              <div className="flex gap-1.5"><button onClick={() => markNotifRead()} className="text-[11px] font-bold bg-slate-100 px-2.5 py-1.5 rounded-lg">Mark all read</button><button onClick={clearNotifications} className="text-[11px] font-bold bg-red-50 text-red-700 px-2.5 py-1.5 rounded-lg">Clear</button><button onClick={() => setShowNotifs(false)} className="w-8 h-8 rounded-full bg-slate-100 font-bold">×</button></div>
-            </div>
-            <div className="divide-y divide-slate-100">
-              {notifications.map(n => {
-                const pay = n.paymentId ? payments.find(p => p.id === n.paymentId) : undefined;
-                const icon = n.type === "under_review" ? "⏳" : n.type === "confirmed" ? "✅" : n.type === "not_approved" ? "✗" : n.type === "batch_approval" ? "👑" : "ℹ️";
-                return (
-                  <div key={n.id} className={`p-4 ${n.read ? "" : "bg-amber-50/60"}`} onClick={() => !n.read && markNotifRead(n.id)}>
-                    <div className="flex gap-2"><span className="text-lg">{icon}</span><div className="flex-1 min-w-0"><div className="font-bold text-sm">{n.title}</div><div className="text-xs text-slate-600 mt-0.5">{n.message}</div><div className="text-[10px] text-slate-400 mt-1">{new Date(n.createdAt).toLocaleString("en-KE", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}{!n.read && <span className="ml-2 font-bold text-amber-700">• NEW</span>}</div>
-                      {pay && <div className="mt-2 flex gap-1.5 flex-wrap"><StageButtons p={pay} compact /><button onClick={e => { e.stopPropagation(); setReceipt(pay); }} className="text-[11px] font-bold bg-slate-900 text-white px-2.5 py-1.5 rounded-lg">Receipt</button>{isPendingStatus(pay.status) && !isRestrictedRole && <button onClick={e => { e.stopPropagation(); setShowNotifs(false); setActiveTab("approvals"); }} className="text-[11px] font-bold bg-emerald-600 text-white px-2.5 py-1.5 rounded-lg">Review</button>}</div>}
-                    </div></div>
-                  </div>
-                );
-              })}
-              {notifications.length === 0 && <p className="text-sm text-slate-400 text-center py-10">No notifications yet</p>}
             </div>
           </div>
         </div>

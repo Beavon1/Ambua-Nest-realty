@@ -1,46 +1,48 @@
 import { db } from "@/db";
-import { payments, tenants, notifications } from "@/db/schema";
+import { payments, tenants } from "@/db/schema";
 import { eq, sql } from "drizzle-orm";
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest } from "next/server";
+import { withApi, jsonOk, jsonError, readJsonBody } from "@/lib/api-utils";
 
-export async function GET() {
+export const dynamic = "force-dynamic";
+
+export const GET = withApi(async () => {
   const rows = await db.select().from(payments).orderBy(sql`${payments.paymentDate} DESC`, sql`${payments.createdAt} DESC`);
-  return NextResponse.json(rows);
-}
+  return jsonOk(rows);
+});
 
-export async function POST(req: NextRequest) {
-  const body = await req.json();
-  if (!body.tenantId && !body.tenantName) return NextResponse.json({ error: "Tenant required" }, { status: 400 });
-  if (!body.amount || Number(body.amount) <= 0) return NextResponse.json({ error: "Valid amount required" }, { status: 400 });
-  if (!body.forMonth) return NextResponse.json({ error: "For Month required" }, { status: 400 });
+export const POST = withApi(async (req: NextRequest) => {
+  const body = await readJsonBody(req);
+  if (!body.tenantId && !body.tenantName) return jsonError("Tenant required", 400);
+  if (!body.amount || Number(body.amount) <= 0) return jsonError("Valid amount required", 400);
+  if (!body.forMonth) return jsonError("For Month required", 400);
 
   // Duplicate txn code protection (case-insensitive)
   const txn = (body.txnCode || "").trim();
   if (txn) {
     const dup = await db.select().from(payments).where(sql`LOWER(${payments.txnCode}) = LOWER(${txn})`);
     if (dup.length) {
-      return NextResponse.json({ error: `Duplicate transaction code: ${txn} already used in receipt ${dup[0].receiptCode} for ${dup[0].tenantName}` }, { status: 409 });
+      return jsonError(`Duplicate transaction code: ${txn} already used in receipt ${dup[0].receiptCode} for ${dup[0].tenantName}`, 409, { duplicateOf: dup[0] });
     }
   }
 
   // Resolve tenant snapshot
   let tenantRow: any = null;
-  if (body.tenantId) {
+  if (body.tenantId && !String(body.tenantId).startsWith("temp-")) {
     const found = await db.select().from(tenants).where(eq(tenants.id, body.tenantId));
     if (found.length) tenantRow = found[0];
   }
 
-  const receiptCode = body.receiptCode || `ANR-${new Date().getFullYear()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
-
-  // Check receipt uniqueness
+  let receiptCode = (body.receiptCode || "").trim() || `ANR-${new Date().getFullYear()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+  // Receipt uniqueness — regenerate instead of failing when a client-side code collides
   const dupReceipt = await db.select().from(payments).where(eq(payments.receiptCode, receiptCode));
   if (dupReceipt.length) {
-    return NextResponse.json({ error: `Receipt code ${receiptCode} already exists` }, { status: 409 });
+    receiptCode = `ANR-${new Date().getFullYear()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}${Date.now().toString(36).slice(-2).toUpperCase()}`;
   }
 
-  const status = body.status === "Pending" ? "Pending" : body.status === "Not Approved" ? "Not Approved" : "Approved";
+  const status = body.status === "Pending" ? "Pending" : "Approved";
   const [row] = await db.insert(payments).values({
-    tenantId: body.tenantId || null,
+    tenantId: tenantRow?.id || null,
     plotName: body.plotName || tenantRow?.plotName || "",
     houseNo: body.houseNo || tenantRow?.houseNo || "",
     tenantName: body.tenantName || tenantRow?.fullName || "",
@@ -54,52 +56,38 @@ export async function POST(req: NextRequest) {
     notes: body.notes || "",
     status,
     approvedAt: status === "Approved" ? new Date() : null,
-    reviewedBy: status === "Approved" ? (body.reviewedBy || "Admin") : "",
-    reviewedAt: status === "Approved" ? new Date() : null,
-    reviewNotes: body.reviewNotes || "",
   }).returning();
-  if (status === "Pending") {
-    // Stage 1: caretaker submission -> Pending / Under Review (notification only; WhatsApp is manual one-tap)
-    await db.insert(notifications).values({
-      type: "under_review",
-      title: `Code received — ${row.tenantName} (H${row.houseNo}, ${row.plotName})`,
-      message: `Caretaker submitted ${row.txnCode ? `code ${row.txnCode} ` : ""}KSh ${row.amount.toLocaleString()} for ${row.forMonth}. Status: Pending / Under Review. Tap "Send Under Review (WhatsApp)" to inform the tenant.`,
-      paymentId: row.id, tenantId: row.tenantId || null, tenantName: row.tenantName, plotName: row.plotName, houseNo: row.houseNo, phone: row.phone,
-    });
-  }
-  return NextResponse.json(row, { status: 201 });
-}
+  return jsonOk(row, 201);
+});
 
-export async function PUT(req: NextRequest) {
-  const body = await req.json();
-  if (!body.id) return NextResponse.json({ error: "id required" }, { status: 400 });
-  if (!body.amount || Number(body.amount) <= 0) return NextResponse.json({ error: "Valid amount required" }, { status: 400 });
-  if (!body.forMonth) return NextResponse.json({ error: "For Month required" }, { status: 400 });
+export const PUT = withApi(async (req: NextRequest) => {
+  const body = await readJsonBody(req);
+  if (!body.id) return jsonError("id required", 400);
+  if (!body.amount || Number(body.amount) <= 0) return jsonError("Valid amount required", 400);
+  if (!body.forMonth) return jsonError("For Month required", 400);
 
   const txn = (body.txnCode || "").trim();
   if (txn) {
     const dup = await db.select().from(payments).where(sql`LOWER(${payments.txnCode}) = LOWER(${txn}) AND ${payments.id} != ${body.id}`);
     if (dup.length) {
-      return NextResponse.json({ error: `Duplicate transaction code: ${txn} already used in receipt ${dup[0].receiptCode} for ${dup[0].tenantName}` }, { status: 409 });
+      return jsonError(`Duplicate transaction code: ${txn} already used in receipt ${dup[0].receiptCode} for ${dup[0].tenantName}`, 409);
     }
   }
 
   const receiptCode = (body.receiptCode || "").trim();
   if (receiptCode) {
     const dupReceipt = await db.select().from(payments).where(sql`${payments.receiptCode} = ${receiptCode} AND ${payments.id} != ${body.id}`);
-    if (dupReceipt.length) {
-      return NextResponse.json({ error: `Receipt code ${receiptCode} already exists` }, { status: 409 });
-    }
+    if (dupReceipt.length) return jsonError(`Receipt code ${receiptCode} already exists`, 409);
   }
 
   let tenantRow: any = null;
-  if (body.tenantId) {
+  if (body.tenantId && !String(body.tenantId).startsWith("temp-")) {
     const found = await db.select().from(tenants).where(eq(tenants.id, body.tenantId));
     if (found.length) tenantRow = found[0];
   }
 
   const updateData: any = {
-    tenantId: body.tenantId || null,
+    tenantId: tenantRow?.id || null,
     plotName: body.plotName || tenantRow?.plotName || "",
     houseNo: body.houseNo || tenantRow?.houseNo || "",
     tenantName: body.tenantName || tenantRow?.fullName || "",
@@ -112,29 +100,19 @@ export async function PUT(req: NextRequest) {
     paymentDate: body.paymentDate,
     notes: body.notes || "",
   };
-  if (body.status === "Approved") {
-    updateData.status = "Approved";
-    updateData.approvedAt = new Date();
-    updateData.reviewedAt = new Date();
-    if (body.reviewedBy) updateData.reviewedBy = body.reviewedBy;
-  } else if (body.status === "Pending") {
-    updateData.status = "Pending";
-    updateData.approvedAt = null;
-  } else if (body.status === "Not Approved") {
-    updateData.status = "Not Approved";
-    updateData.approvedAt = null;
-    updateData.reviewedAt = new Date();
-    if (body.reviewedBy) updateData.reviewedBy = body.reviewedBy;
-  }
-  if (typeof body.reviewNotes === "string") updateData.reviewNotes = body.reviewNotes;
-  const [row] = await db.update(payments).set(updateData).where(eq(payments.id, body.id)).returning();
-  return NextResponse.json(row);
-}
+  if (body.status === "Approved") { updateData.status = "Approved"; updateData.approvedAt = new Date(); }
+  else if (body.status === "Pending") { updateData.status = "Pending"; updateData.approvedAt = null; }
 
-export async function DELETE(req: NextRequest) {
+  const [row] = await db.update(payments).set(updateData).where(eq(payments.id, body.id)).returning();
+  if (!row) return jsonError("Payment not found", 404);
+  return jsonOk(row);
+});
+
+export const DELETE = withApi(async (req: NextRequest) => {
   const { searchParams } = new URL(req.url);
   const id = searchParams.get("id");
-  if (!id) return NextResponse.json({ error: "id required" }, { status: 400 });
+  if (!id) return jsonError("id required", 400);
+  if (id.startsWith("temp-")) return jsonOk({ ok: true, skipped: "temp id" });
   await db.delete(payments).where(eq(payments.id, id));
-  return NextResponse.json({ ok: true });
-}
+  return jsonOk({ ok: true });
+});

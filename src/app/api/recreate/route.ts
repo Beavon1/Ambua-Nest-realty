@@ -1,8 +1,11 @@
 import { db } from "@/db";
 import { plots, tenants, payments } from "@/db/schema";
 import { NextResponse } from "next/server";
+import { withApi } from "@/lib/api-utils";
 
-export async function POST() {
+export const dynamic = "force-dynamic";
+
+export const POST = withApi(async () => {
   // Wipe everything
   await db.delete(payments);
   await db.delete(tenants);
@@ -75,4 +78,4 @@ export async function POST() {
     totalTenants: createdTenants.length,
     breakdown: plotDefs.map(d => ({ plot: d.name, units: d.count })),
   });
-}
+});
