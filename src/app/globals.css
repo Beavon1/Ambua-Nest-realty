@@ -23,3 +23,11 @@ body {
   #receipt-print, #landlord-print, #money-print { position: absolute; left: 0; top: 0; width: 100%; }
   .no-print { display: none !important; }
 }
+
+/* Agreement printing — A4, only the document, signature blocks kept together */
+@media print {
+  #agreement-print, #agreement-print * { visibility: visible; }
+  #agreement-print { position: absolute; left: 0; top: 0; width: 100%; }
+  .break-inside-avoid { break-inside: avoid; page-break-inside: avoid; }
+  @page { size: A4; margin: 14mm 12mm; }
+}

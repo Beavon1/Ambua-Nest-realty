@@ -25,6 +25,8 @@ export const SCHEMA_SQL: string[] = [
   `ALTER TABLE "plots" ADD COLUMN IF NOT EXISTS "caretaker_name" text DEFAULT ''`,
   `ALTER TABLE "plots" ADD COLUMN IF NOT EXISTS "caretaker_phone" text DEFAULT ''`,
   `ALTER TABLE "plots" ADD COLUMN IF NOT EXISTS "caretaker_room_notes" text DEFAULT ''`,
+  `ALTER TABLE "plots" ADD COLUMN IF NOT EXISTS "landlord_id_no" text DEFAULT ''`,
+  `ALTER TABLE "plots" ADD COLUMN IF NOT EXISTS "landlord_phone" text DEFAULT ''`,
 
   // ---------- tenants ----------
   `CREATE TABLE IF NOT EXISTS "tenants" (
@@ -70,6 +72,7 @@ export const SCHEMA_SQL: string[] = [
   `ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "vacate_requested_by" text DEFAULT ''`,
   `ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "vacate_requested_at" timestamptz`,
   `ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "vacate_review_note" text DEFAULT ''`,
+  `ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "national_id" text DEFAULT ''`,
 
   // ---------- vacant_units ----------
   `CREATE TABLE IF NOT EXISTS "vacant_units" (
@@ -140,6 +143,93 @@ export const SCHEMA_SQL: string[] = [
     "created_at" timestamptz NOT NULL DEFAULT now()
   )`,
 
+  // ---------- agreements ----------
+  `CREATE TABLE IF NOT EXISTS "agreements" (
+    "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    "ref_no" text NOT NULL UNIQUE,
+    "status" text NOT NULL DEFAULT 'Draft',
+    "tenant_id" uuid REFERENCES "tenants"("id") ON DELETE SET NULL,
+    "plot_name" text NOT NULL DEFAULT '',
+    "house_no" text NOT NULL DEFAULT '',
+    "unit_type" text NOT NULL DEFAULT 'Bed Sitter',
+    "building" text DEFAULT '',
+    "town" text DEFAULT 'Eldoret',
+    "agreement_date" text NOT NULL DEFAULT '',
+    "start_date" text NOT NULL DEFAULT '',
+    "monthly_rent" integer NOT NULL DEFAULT 0,
+    "deposit" integer NOT NULL DEFAULT 0,
+    "water_type" text NOT NULL DEFAULT 'Postpaid',
+    "power_type" text NOT NULL DEFAULT 'Prepaid',
+    "pay_account_name" text DEFAULT '',
+    "pay_bank" text DEFAULT '',
+    "pay_number" text DEFAULT '',
+    "pay_account" text DEFAULT '',
+    "landlord_name" text DEFAULT '',
+    "landlord_id_no" text DEFAULT '',
+    "landlord_phone" text DEFAULT '',
+    "tenant_name" text NOT NULL DEFAULT '',
+    "tenant_id_no" text DEFAULT '',
+    "tenant_phone" text DEFAULT '',
+    "tenant_signature" text DEFAULT '',
+    "tenant_signed_at" timestamptz,
+    "tenant_sign_mode" text DEFAULT '',
+    "tenant_id_verified" boolean NOT NULL DEFAULT false,
+    "tenant_token" text NOT NULL UNIQUE,
+    "caretaker_name" text DEFAULT '',
+    "caretaker_signature" text DEFAULT '',
+    "caretaker_signed_at" timestamptz,
+    "caretaker_not_present" boolean NOT NULL DEFAULT false,
+    "landlord_signature" text DEFAULT '',
+    "landlord_signed_at" timestamptz,
+    "landlord_sign_mode" text DEFAULT '',
+    "landlord_token" text NOT NULL UNIQUE,
+    "agent_name" text DEFAULT '',
+    "agent_signature" text DEFAULT '',
+    "agent_stamped_at" timestamptz,
+    "offline_scan_data" text DEFAULT '',
+    "offline_scan_name" text DEFAULT '',
+    "offline_scan_uploaded_by" text DEFAULT '',
+    "offline_scan_uploaded_at" timestamptz,
+    "notes" text DEFAULT '',
+    "created_by" text NOT NULL DEFAULT 'admin',
+    "created_at" timestamptz NOT NULL DEFAULT now(),
+    "updated_at" timestamptz NOT NULL DEFAULT now()
+  )`,
+
+  `ALTER TABLE "agreements" ADD COLUMN IF NOT EXISTS "move_in_approved_at" timestamptz`,
+  `ALTER TABLE "agreements" ADD COLUMN IF NOT EXISTS "move_in_approved_name" text DEFAULT ''`,
+  `ALTER TABLE "agreements" ADD COLUMN IF NOT EXISTS "move_in_approved_id_no" text DEFAULT ''`,
+  `ALTER TABLE "agreements" ADD COLUMN IF NOT EXISTS "move_in_approval_mode" text DEFAULT ''`,
+  `ALTER TABLE "agreements" ADD COLUMN IF NOT EXISTS "move_in_manifest_hash" text DEFAULT ''`,
+  `ALTER TABLE "agreements" ADD COLUMN IF NOT EXISTS "move_out_approved_at" timestamptz`,
+  `ALTER TABLE "agreements" ADD COLUMN IF NOT EXISTS "move_out_approved_name" text DEFAULT ''`,
+  `ALTER TABLE "agreements" ADD COLUMN IF NOT EXISTS "move_out_approved_id_no" text DEFAULT ''`,
+  `ALTER TABLE "agreements" ADD COLUMN IF NOT EXISTS "move_out_approval_mode" text DEFAULT ''`,
+  `ALTER TABLE "agreements" ADD COLUMN IF NOT EXISTS "move_out_manifest_hash" text DEFAULT ''`,
+
+  // ---------- agreement_photos (append-only evidence) ----------
+  `CREATE TABLE IF NOT EXISTS "agreement_photos" (
+    "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    "agreement_id" uuid NOT NULL REFERENCES "agreements"("id") ON DELETE CASCADE,
+    "stage" text NOT NULL DEFAULT 'move_in',
+    "image_data" text NOT NULL,
+    "sha256" text NOT NULL,
+    "bytes" integer NOT NULL DEFAULT 0,
+    "mime_type" text DEFAULT 'image/jpeg',
+    "caption" text DEFAULT '',
+    "plot_name" text NOT NULL DEFAULT '',
+    "house_no" text NOT NULL DEFAULT '',
+    "uploader_role" text NOT NULL DEFAULT 'admin',
+    "uploader_name" text DEFAULT '',
+    "original_file_date" timestamptz,
+    "original_file_name" text DEFAULT '',
+    "device_stamp_text" text DEFAULT '',
+    "uploaded_at" timestamptz NOT NULL DEFAULT now(),
+    "locked" boolean NOT NULL DEFAULT false,
+    "locked_at" timestamptz
+  )`,
+  `CREATE INDEX IF NOT EXISTS "agreement_photos_agreement_idx" ON "agreement_photos" ("agreement_id", "stage")`,
+
   // ---------- settings ----------
   `CREATE TABLE IF NOT EXISTS "settings" (
     "id" integer PRIMARY KEY DEFAULT 1,
@@ -170,11 +260,13 @@ export const SCHEMA_SQL: string[] = [
 
 /** Columns the code requires — used to report what is missing. */
 export const REQUIRED_COLUMNS: Record<string, string[]> = {
-  plots: ["id", "name", "location", "landlord_bank", "landlord_paybill", "landlord_account", "landlord_name", "management_fee_percent", "caretaker_pin", "caretaker_room", "caretaker_name", "caretaker_phone", "caretaker_room_notes", "created_at"],
-  tenants: ["id", "plot_id", "plot_name", "house_no", "full_name", "phone", "monthly_rent", "security_deposit", "move_in_date", "status", "notice_date", "expected_move_out", "notice_notes", "rent_due_day", "electricity_bill", "water_bill", "penalty_amount", "unit_type", "caretaker_room", "caretaker_room_notes", "caretaker_name", "caretaker_phone", "water_type", "water_meter_no", "power_type", "power_meter_no", "onboarded_by", "vacate_request_status", "vacate_request_date", "vacate_request_notes", "vacate_requested_by", "vacate_requested_at", "vacate_review_note", "created_at", "updated_at"],
+  plots: ["id", "name", "location", "landlord_bank", "landlord_paybill", "landlord_account", "landlord_name", "management_fee_percent", "caretaker_pin", "caretaker_room", "caretaker_name", "caretaker_phone", "caretaker_room_notes", "landlord_id_no", "landlord_phone", "created_at"],
+  tenants: ["id", "plot_id", "plot_name", "house_no", "full_name", "phone", "monthly_rent", "security_deposit", "move_in_date", "status", "notice_date", "expected_move_out", "notice_notes", "rent_due_day", "electricity_bill", "water_bill", "penalty_amount", "unit_type", "caretaker_room", "caretaker_room_notes", "caretaker_name", "caretaker_phone", "water_type", "water_meter_no", "power_type", "power_meter_no", "onboarded_by", "vacate_request_status", "vacate_request_date", "vacate_request_notes", "vacate_requested_by", "vacate_requested_at", "vacate_review_note", "national_id", "created_at", "updated_at"],
   vacant_units: ["id", "plot_name", "house_no", "unit_type", "monthly_rent", "status", "notes", "caretaker_room", "caretaker_room_notes", "water_type", "water_meter_no", "power_type", "power_meter_no", "created_at", "updated_at"],
   payments: ["id", "tenant_id", "plot_name", "house_no", "tenant_name", "phone", "amount", "for_month", "channel", "txn_code", "receipt_code", "payment_date", "notes", "status", "approved_at", "review_note", "payer_phone", "paid_time", "mpesa_message", "submitted_by", "created_at"],
   notifications: ["id", "type", "title", "message", "recipient_role", "plot_name", "house_no", "tenant_name", "phone", "amount", "payment_id", "tenant_id", "status", "read_at", "created_at"],
+  agreements: ["id", "ref_no", "status", "tenant_id", "plot_name", "house_no", "unit_type", "agreement_date", "start_date", "monthly_rent", "deposit", "water_type", "power_type", "tenant_name", "tenant_token", "landlord_token", "move_in_approved_at", "move_out_approved_at", "move_in_manifest_hash", "move_out_manifest_hash", "created_at"],
+  agreement_photos: ["id", "agreement_id", "stage", "image_data", "sha256", "bytes", "uploader_role", "uploaded_at", "locked", "locked_at"],
   settings: ["id", "agency_name", "manager_name", "phone", "location", "message_template", "reminder_template", "paybill_bank", "paybill_number", "paybill_account", "paybill_name", "landlord_bank", "landlord_paybill", "landlord_account", "landlord_name", "management_fee_percent", "caretaker_pin", "admin_pin", "landlord_pin", "logo_data", "stamp_data", "updated_at"],
 };
 
@@ -184,7 +276,7 @@ export type SchemaReport = { ok: boolean; missingTables: string[]; missingColumn
 export async function checkSchema(): Promise<SchemaReport> {
   const res: any = await db.execute(sql`
     SELECT table_name, column_name FROM information_schema.columns
-    WHERE table_schema = 'public' AND table_name IN ('plots','tenants','vacant_units','payments','notifications','settings')
+    WHERE table_schema = 'public' AND table_name IN ('plots','tenants','vacant_units','payments','notifications','settings','agreements','agreement_photos')
   `);
   const rows: { table_name: string; column_name: string }[] = res.rows ?? res;
   const have: Record<string, Set<string>> = {};

@@ -2,9 +2,10 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { apiFetch, apiGet, apiPost, apiPut, apiDelete, setApiRole } from "@/lib/safe-fetch";
+import AgreementPanel from "@/components/AgreementPanel";
 
 /* ---------- Types ---------- */
-type Plot = { id: string; name: string; location?: string; landlordBank?: string; landlordPaybill?: string; landlordAccount?: string; landlordName?: string; managementFeePercent?: number; caretakerPin?: string; caretakerRoom?: boolean; caretakerName?: string; caretakerPhone?: string; caretakerRoomNotes?: string };
+type Plot = { id: string; name: string; location?: string; landlordBank?: string; landlordPaybill?: string; landlordAccount?: string; landlordName?: string; landlordIdNo?: string; landlordPhone?: string; managementFeePercent?: number; caretakerPin?: string; caretakerRoom?: boolean; caretakerName?: string; caretakerPhone?: string; caretakerRoomNotes?: string };
 type Tenant = {
   id: string;
   plotId: string | null;
@@ -12,6 +13,7 @@ type Tenant = {
   houseNo: string;
   fullName: string;
   phone: string;
+  nationalId?: string;
   monthlyRent: number;
   securityDeposit: number;
   moveInDate: string;
@@ -255,7 +257,7 @@ export default function Home() {
 
   // Tenant form
   const [editingId, setEditingId] = useState<string | null>(null);
-  const EMPTY_TFORM = { plotName: "", houseNo: "", fullName: "", phone: "", monthlyRent: "", securityDeposit: "", moveInDate: todayISO(), status: "Active", rentDueDay: "5", electricityBill: "", waterBill: "", penaltyAmount: "", unitType: DEFAULT_UNIT_TYPE, caretakerRoom: false, caretakerRoomNotes: "", caretakerName: "", caretakerPhone: "", waterType: DEFAULT_WATER_TYPE, waterMeterNo: "", powerType: DEFAULT_POWER_TYPE, powerMeterNo: "" };
+  const EMPTY_TFORM = { plotName: "", houseNo: "", fullName: "", phone: "", nationalId: "", monthlyRent: "", securityDeposit: "", moveInDate: todayISO(), status: "Active", rentDueDay: "5", electricityBill: "", waterBill: "", penaltyAmount: "", unitType: DEFAULT_UNIT_TYPE, caretakerRoom: false, caretakerRoomNotes: "", caretakerName: "", caretakerPhone: "", waterType: DEFAULT_WATER_TYPE, waterMeterNo: "", powerType: DEFAULT_POWER_TYPE, powerMeterNo: "" };
   const [tForm, setTForm] = useState({ ...EMPTY_TFORM });
   // Dashboard unit filters
   const [unitTypeFilter, setUnitTypeFilter] = useState<string>("all");
@@ -287,7 +289,7 @@ export default function Home() {
 
   // Plot form
   const [editingPlotId, setEditingPlotId] = useState<string | null>(null);
-  const EMPTY_PLOT = { name: "", location: "Eldoret", landlordBank: "Equity Bank", landlordPaybill: "247247", landlordAccount: "407352", landlordName: "Beavon Atambo", managementFeePercent: "10", caretakerPin: "1234", caretakerRoom: false, caretakerName: "", caretakerPhone: "", caretakerRoomNotes: "" };
+  const EMPTY_PLOT = { name: "", location: "Eldoret", landlordBank: "Equity Bank", landlordPaybill: "247247", landlordAccount: "407352", landlordName: "Beavon Atambo", landlordIdNo: "", landlordPhone: "", managementFeePercent: "10", caretakerPin: "1234", caretakerRoom: false, caretakerName: "", caretakerPhone: "", caretakerRoomNotes: "" };
   const [newPlot, setNewPlot] = useState({ ...EMPTY_PLOT });
   const [showGuide, setShowGuide] = useState(true);
 
@@ -945,6 +947,7 @@ export default function Home() {
       houseNo: tForm.houseNo.trim(),
       fullName: tForm.fullName.trim(),
       phone: tForm.phone.trim(),
+      nationalId: tForm.nationalId.trim(),
       monthlyRent: Number(tForm.monthlyRent) || 0,
       securityDeposit: Number(tForm.securityDeposit) || 0,
       moveInDate: tForm.moveInDate,
@@ -1010,7 +1013,7 @@ export default function Home() {
 
   function editTenant(t: Tenant) {
     setEditingId(t.id);
-    setTForm({ plotName: t.plotName, houseNo: t.houseNo, fullName: t.fullName, phone: t.phone, monthlyRent: String(t.monthlyRent), securityDeposit: String(t.securityDeposit), moveInDate: t.moveInDate || todayISO(), status: t.status, rentDueDay: String(t.rentDueDay || 5), electricityBill: String(t.electricityBill || ""), waterBill: String(t.waterBill || ""), penaltyAmount: String(t.penaltyAmount || ""), unitType: unitTypeOf(t), caretakerRoom: hasCaretakerRoom(t), caretakerRoomNotes: t.caretakerRoomNotes || "", caretakerName: t.caretakerName || "", caretakerPhone: t.caretakerPhone || "", waterType: waterTypeOf(t), waterMeterNo: t.waterMeterNo || "", powerType: powerTypeOf(t), powerMeterNo: t.powerMeterNo || "" });
+    setTForm({ plotName: t.plotName, houseNo: t.houseNo, fullName: t.fullName, phone: t.phone, nationalId: t.nationalId || "", monthlyRent: String(t.monthlyRent), securityDeposit: String(t.securityDeposit), moveInDate: t.moveInDate || todayISO(), status: t.status, rentDueDay: String(t.rentDueDay || 5), electricityBill: String(t.electricityBill || ""), waterBill: String(t.waterBill || ""), penaltyAmount: String(t.penaltyAmount || ""), unitType: unitTypeOf(t), caretakerRoom: hasCaretakerRoom(t), caretakerRoomNotes: t.caretakerRoomNotes || "", caretakerName: t.caretakerName || "", caretakerPhone: t.caretakerPhone || "", waterType: waterTypeOf(t), waterMeterNo: t.waterMeterNo || "", powerType: powerTypeOf(t), powerMeterNo: t.powerMeterNo || "" });
     setActiveTab("tenants");
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
@@ -1222,7 +1225,7 @@ export default function Home() {
 
   function editPlot(p: Plot) {
     setEditingPlotId(p.id);
-    setNewPlot({ name: p.name, location: p.location || "Eldoret", landlordBank: p.landlordBank || "Equity Bank", landlordPaybill: p.landlordPaybill || "247247", landlordAccount: p.landlordAccount || "407352", landlordName: p.landlordName || "Beavon Atambo", managementFeePercent: String(p.managementFeePercent ?? 10), caretakerPin: p.caretakerPin || "1234", caretakerRoom: !!p.caretakerRoom, caretakerName: p.caretakerName || "", caretakerPhone: p.caretakerPhone || "", caretakerRoomNotes: p.caretakerRoomNotes || "" });
+    setNewPlot({ name: p.name, location: p.location || "Eldoret", landlordBank: p.landlordBank || "Equity Bank", landlordPaybill: p.landlordPaybill || "247247", landlordAccount: p.landlordAccount || "407352", landlordName: p.landlordName || "Beavon Atambo", landlordIdNo: p.landlordIdNo || "", landlordPhone: p.landlordPhone || "", managementFeePercent: String(p.managementFeePercent ?? 10), caretakerPin: p.caretakerPin || "1234", caretakerRoom: !!p.caretakerRoom, caretakerName: p.caretakerName || "", caretakerPhone: p.caretakerPhone || "", caretakerRoomNotes: p.caretakerRoomNotes || "" });
     setActiveTab("plots");
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
@@ -1618,7 +1621,7 @@ export default function Home() {
   }, [caretakerPlot, tenants, payments, monthFilter]);
 
   function handleCaretakerTab(plotName: string) {
-    if (unlockedCaretakers[plotName]) { setActiveTab(`caretaker:${plotName}`); return; }
+    if (roleMode.type === "admin" || unlockedCaretakers[plotName]) { setActiveTab(`caretaker:${plotName}`); return; }
     setPinPlot(plotName);
     setPinInput("");
   }
@@ -1864,8 +1867,8 @@ export default function Home() {
   const maxChart = Math.max(...last6.map(x => Math.max(x.total, x.expected)), 1);
   const isRestrictedRole = roleMode.type !== "admin";
 
-  // PIN lock screen on startup (Admin / Caretaker / Landlord)
-  if (!startupUnlocked) {
+  // PIN lock screen ONLY for Caretaker / Landlord role links. Admin / Manager view is password-free.
+  if (!startupUnlocked && roleMode.type !== "admin") {
     const lockTitle = roleMode.type === "caretaker" ? `Caretaker: ${roleMode.plot || ""}` : roleMode.type === "landlord" ? "Landlord Portal" : "Admin Access";
     const lockSub = roleMode.type === "caretaker" ? "Enter your 4-digit PIN to open this plot's isolated view." : roleMode.type === "landlord" ? "Enter your 4-digit PIN to view the landlord statement." : "Enter your 4-digit Admin PIN to open the full system.";
     return (
@@ -1966,6 +1969,11 @@ export default function Home() {
                 <button onClick={() => setActiveTab("payments")} className="bg-white hover:bg-emerald-50 text-[#0F3D2E] font-bold text-sm px-4 py-2.5 rounded-xl">Record Payment</button>
                 <button onClick={() => { setActiveTab("overview"); setTimeout(() => document.getElementById("reminders-card")?.scrollIntoView({ behavior: "smooth" }), 100); }} className="bg-orange-500 hover:bg-orange-400 text-white font-bold text-sm px-4 py-2.5 rounded-xl">⏰ Reminders ({reminderList.length})</button>
                 <button onClick={() => setActiveTab("approvals")} className={`font-bold text-sm px-4 py-2.5 rounded-xl ${payments.some(p => isAwaiting(p)) ? "bg-emerald-400 text-[#0F3D2E] animate-pulse" : "bg-white/10 text-white border border-white/20"}`}>✅ Approvals ({payments.filter(p => isAwaiting(p)).length})</button>
+                <select onChange={e => { const v = e.target.value; if (!v) return; if (v === "landlord") setActiveTab("landlord"); else if (v.startsWith("caretaker:")) { const plot = v.slice(10); setUnlockedCaretakers(prev => ({ ...prev, [plot]: true })); setActiveTab(v); } e.currentTarget.value = ""; }} defaultValue="" className="bg-white/10 text-white font-semibold text-sm px-3 py-2.5 rounded-xl border border-white/20 outline-none" title="Admin: open any view instantly (no PIN)">
+                  <option value="" className="text-slate-900">👁 Open view as…</option>
+                  <option value="landlord" className="text-slate-900">👑 Landlord View</option>
+                  {uniquePlots.map(pn => <option key={pn} value={`caretaker:${pn}`} className="text-slate-900">🧑‍🔧 Caretaker: {pn}</option>)}
+                </select>
                 <button onClick={() => setActiveTab("backup")} className="bg-white/10 hover:bg-white/20 text-white font-semibold text-sm px-4 py-2.5 rounded-xl border border-white/20">✏️ Edit Agency Info</button>
                 <button onClick={fetchAll} className="bg-white/10 hover:bg-white/20 text-white font-semibold text-sm px-4 py-2.5 rounded-xl border border-white/20">↻ Refresh</button>
               </div>
@@ -2044,8 +2052,8 @@ export default function Home() {
           <div className="flex gap-2 overflow-x-auto pb-2">
             {([
               { id: "landlord", label: "👑 Landlord View", desc: "Read-only portal" },
-              { id: "approvals", label: "✅ Approvals", desc: `${payments.filter(p => isAwaiting(p)).length} pending codes` },
-            { id: "money", label: "💵 Money Collected", desc: `${fmt(moneyTotals.approved)} approved` },
+              { id: "money", label: "💵 Money Collected", desc: `${fmt(moneyTotals.approved)} approved` },
+              { id: "agreements", label: "📝 Agreements", desc: "View • sign • download" },
             ] as { id: Tab; label: string; desc: string }[]).map(t => (
               <button key={t.id} onClick={() => setActiveTab(t.id)} className={`shrink-0 text-left px-4 py-3 rounded-2xl border-2 transition ${activeTab === t.id ? "bg-[#0F3D2E] text-white border-[#0F3D2E] shadow-lg" : "bg-white text-slate-700 border-slate-200 hover:border-emerald-300"}`}>
                 <div className="font-bold text-sm">{t.label}</div>
@@ -2061,8 +2069,10 @@ export default function Home() {
             { id: "tenants", label: "🏠 Tenants & Units", desc: `${tenants.length} records` },
             { id: "payments", label: "💰 Payments Ledger", desc: `${payments.length} transactions` },
             { id: "codes", label: "🧾 Codes Register", desc: `${payments.filter(p => p.txnCode).length} codes` },
+            { id: "approvals", label: "✅ Approvals", desc: `${payments.filter(p => isAwaiting(p)).length + tenants.filter(t => t.vacateRequestStatus === "Pending Approval").length} pending` },
             { id: "money", label: "💵 Money Collected", desc: `${fmt(moneyTotals.approved)} approved` },
             { id: "vacant", label: "🏚️ Vacant Units", desc: `${vacantUnits.length} vacant` },
+            { id: "agreements", label: "📝 Agreements", desc: "Tenancy agreements & signing" },
             { id: "plots", label: "🏢 Plots", desc: `${plots.length} plots` },
             { id: "landlord", label: "👑 Landlord View", desc: "Read-only portal" },
             { id: "backup", label: "⚙️ Backup & Settings", desc: "Export / Import" },
@@ -2377,9 +2387,15 @@ export default function Home() {
                   <label className="text-xs font-bold text-slate-600">Tenant Full Name *</label>
                   <input value={tForm.fullName} onChange={e => setTForm({ ...tForm, fullName: e.target.value })} placeholder="Full name" className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-emerald-500" required />
                 </div>
-                <div>
-                  <label className="text-xs font-bold text-slate-600">Phone Number</label>
-                  <input value={tForm.phone} onChange={e => setTForm({ ...tForm, phone: e.target.value })} placeholder="07XX XXX XXX" className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-emerald-500" />
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-xs font-bold text-slate-600">Phone Number</label>
+                    <input value={tForm.phone} onChange={e => setTForm({ ...tForm, phone: e.target.value })} placeholder="07XX XXX XXX" className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-emerald-500" />
+                  </div>
+                  <div>
+                    <label className="text-xs font-bold text-slate-600">National ID (for agreement)</label>
+                    <input value={tForm.nationalId} onChange={e => setTForm({ ...tForm, nationalId: e.target.value })} placeholder="e.g. 12345678" className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-emerald-500" />
+                  </div>
                 </div>
                 <div>
                   <label className="text-xs font-bold text-slate-600">Unit Type / Category *</label>
@@ -3002,6 +3018,9 @@ export default function Home() {
               );
             })()}
 
+            {/* Agreements for this plot — caretaker can draft, witness, upload scans, print/download */}
+            <AgreementPanel role="caretaker" plotScope={caretakerPlot} tenants={tenants as any} settings={{ agencyName: settings.agencyName, managerName: settings.managerName, phone: settings.phone }} logoSrc={logoSrc} stampSrc={stampSrc} showToast={showToast} waLink={waLink} />
+
             {/* This plot's tenants (isolated) */}
             <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
               <div className="p-4 border-b border-slate-100"><h3 className="font-extrabold text-slate-900">Tenants in {caretakerPlot} ({caretakerTenants.length})</h3><p className="text-xs text-slate-500">Only this plot — other plots hidden.</p></div>
@@ -3037,6 +3056,13 @@ export default function Home() {
                 </table>
               </div>
             </div>
+          </div>
+        )}
+
+        {/* AGREEMENTS TAB (Admin full • Landlord: view/sign/download) */}
+        {activeTab === "agreements" && (
+          <div className="mt-4 pb-10">
+            <AgreementPanel role={roleMode.type === "landlord" ? "landlord" : "admin"} plotScope={roleMode.type === "landlord" && landlordPlot !== "all" ? landlordPlot : (roleMode.type === "admin" && plotFilter !== "all" ? plotFilter : null)} tenants={tenants as any} settings={{ agencyName: settings.agencyName, managerName: settings.managerName, phone: settings.phone }} logoSrc={logoSrc} stampSrc={stampSrc} showToast={showToast} waLink={waLink} gatewayConfigured={!!gw?.configured && !!gw?.connected} sendViaGateway={sendViaGateway} />
           </div>
         )}
 
@@ -3489,6 +3515,10 @@ export default function Home() {
                     <div><label className="text-[11px] font-bold text-slate-600">Account Name</label><input value={newPlot.landlordName} onChange={e => setNewPlot({ ...newPlot, landlordName: e.target.value })} className="mt-1 w-full border border-slate-300 rounded-lg px-2 py-2 text-sm outline-none bg-white" /></div>
                   </div>
                   <div><label className="text-[11px] font-bold text-slate-600">Management Fee %</label><input type="number" value={newPlot.managementFeePercent} onChange={e => setNewPlot({ ...newPlot, managementFeePercent: e.target.value })} className="mt-1 w-full border border-slate-300 rounded-lg px-2 py-2 text-sm outline-none bg-white" /></div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div><label className="text-[11px] font-bold text-slate-600">Landlord ID / Reg No. (agreements)</label><input value={newPlot.landlordIdNo} onChange={e => setNewPlot({ ...newPlot, landlordIdNo: e.target.value })} className="mt-1 w-full border border-slate-300 rounded-lg px-2 py-2 text-sm outline-none bg-white" /></div>
+                    <div><label className="text-[11px] font-bold text-slate-600">Landlord phone</label><input value={newPlot.landlordPhone} onChange={e => setNewPlot({ ...newPlot, landlordPhone: e.target.value })} className="mt-1 w-full border border-slate-300 rounded-lg px-2 py-2 text-sm outline-none bg-white" /></div>
+                  </div>
                   <div><label className="text-[11px] font-bold text-slate-600">🧑‍🔧 Caretaker PIN (4-digit)</label><input value={newPlot.caretakerPin} onChange={e => setNewPlot({ ...newPlot, caretakerPin: e.target.value.replace(/\D/g, "").slice(0, 4) })} placeholder="1234" className="mt-1 w-full border border-slate-300 rounded-lg px-2 py-2 text-sm outline-none bg-white" /></div>
                 </div>
                 <div className="flex gap-2">
@@ -3632,7 +3662,7 @@ export default function Home() {
                       <div><label className="text-xs font-bold text-slate-300">Caretaker PIN (default)</label><input value={sForm.caretakerPin || ""} onChange={e => setSForm({ ...sForm, caretakerPin: e.target.value.replace(/\D/g, "").slice(0, 4) })} placeholder="1234" className="mt-1 w-full border border-slate-600 rounded-xl px-3 py-2.5 text-sm outline-none bg-slate-800 text-white" /></div>
                     </div>
                     <div className="grid grid-cols-2 gap-3">
-                      <div><label className="text-xs font-bold text-slate-300">Admin PIN (4-digit)</label><input value={sForm.adminPin || ""} onChange={e => setSForm({ ...sForm, adminPin: e.target.value.replace(/\D/g, "").slice(0, 4) })} placeholder="1234" className="mt-1 w-full border border-slate-600 rounded-xl px-3 py-2.5 text-sm outline-none bg-slate-800 text-white" /></div>
+                      <div className="hidden"><label className="text-xs font-bold text-slate-300">Admin PIN (not used — Admin is password-free)</label><input value={sForm.adminPin || ""} onChange={e => setSForm({ ...sForm, adminPin: e.target.value.replace(/\D/g, "").slice(0, 4) })} placeholder="1234" className="mt-1 w-full border border-slate-600 rounded-xl px-3 py-2.5 text-sm outline-none bg-slate-800 text-white" /></div>
                       <div><label className="text-xs font-bold text-slate-300">Landlord PIN (4-digit)</label><input value={sForm.landlordPin || ""} onChange={e => setSForm({ ...sForm, landlordPin: e.target.value.replace(/\D/g, "").slice(0, 4) })} placeholder="1234" className="mt-1 w-full border border-slate-600 rounded-xl px-3 py-2.5 text-sm outline-none bg-slate-800 text-white" /></div>
                     </div>
                     <div className="text-[11px] text-slate-400">Per-plot payout overrides in Plots tab. Per-plot Caretaker PINs in Plots tab. All PINs 4-digit, required on startup.</div>
@@ -3648,7 +3678,7 @@ export default function Home() {
                 <div className="mt-4 space-y-3">
                   <div className="bg-slate-900 text-white rounded-xl p-4">
                     <div className="flex flex-col sm:flex-row justify-between gap-2">
-                      <div><div className="font-extrabold">👑 Admin (Full Access)</div><div className="text-xs text-slate-300 font-mono break-all">{roleShareLink("admin")}</div></div>
+                      <div><div className="font-extrabold">👑 Admin / Manager (Full Access — password-free, no PIN)</div><div className="text-xs text-slate-300 font-mono break-all">{roleShareLink("admin")}</div></div>
                       <div className="flex gap-2 shrink-0 items-start">
                         <input value={sForm.adminPin || ""} onChange={e => setSForm({ ...sForm, adminPin: e.target.value.replace(/\D/g, "").slice(0, 4) })} placeholder="PIN" className="w-20 bg-slate-800 border border-slate-600 rounded-lg px-2 py-2 text-sm text-center font-bold" />
                         <button onClick={() => copyRoleLink("admin")} className="bg-amber-500 text-[#0F3D2E] font-bold px-3 py-2 rounded-lg text-xs">📋 Copy Link</button>

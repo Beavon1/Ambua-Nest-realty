@@ -20,6 +20,8 @@ ALTER TABLE "plots" ADD COLUMN IF NOT EXISTS "caretaker_room" boolean NOT NULL D
 ALTER TABLE "plots" ADD COLUMN IF NOT EXISTS "caretaker_name" text DEFAULT '';
 ALTER TABLE "plots" ADD COLUMN IF NOT EXISTS "caretaker_phone" text DEFAULT '';
 ALTER TABLE "plots" ADD COLUMN IF NOT EXISTS "caretaker_room_notes" text DEFAULT '';
+ALTER TABLE "plots" ADD COLUMN IF NOT EXISTS "landlord_id_no" text DEFAULT '';
+ALTER TABLE "plots" ADD COLUMN IF NOT EXISTS "landlord_phone" text DEFAULT '';
 CREATE TABLE IF NOT EXISTS "tenants" (
     "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     "plot_id" uuid REFERENCES "plots"("id") ON DELETE SET NULL,
@@ -61,6 +63,7 @@ ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "vacate_request_notes" text DEFAU
 ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "vacate_requested_by" text DEFAULT '';
 ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "vacate_requested_at" timestamptz;
 ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "vacate_review_note" text DEFAULT '';
+ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "national_id" text DEFAULT '';
 CREATE TABLE IF NOT EXISTS "vacant_units" (
     "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     "plot_name" text NOT NULL,
@@ -123,6 +126,88 @@ CREATE TABLE IF NOT EXISTS "notifications" (
     "read_at" timestamptz,
     "created_at" timestamptz NOT NULL DEFAULT now()
   );
+CREATE TABLE IF NOT EXISTS "agreements" (
+    "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    "ref_no" text NOT NULL UNIQUE,
+    "status" text NOT NULL DEFAULT 'Draft',
+    "tenant_id" uuid REFERENCES "tenants"("id") ON DELETE SET NULL,
+    "plot_name" text NOT NULL DEFAULT '',
+    "house_no" text NOT NULL DEFAULT '',
+    "unit_type" text NOT NULL DEFAULT 'Bed Sitter',
+    "building" text DEFAULT '',
+    "town" text DEFAULT 'Eldoret',
+    "agreement_date" text NOT NULL DEFAULT '',
+    "start_date" text NOT NULL DEFAULT '',
+    "monthly_rent" integer NOT NULL DEFAULT 0,
+    "deposit" integer NOT NULL DEFAULT 0,
+    "water_type" text NOT NULL DEFAULT 'Postpaid',
+    "power_type" text NOT NULL DEFAULT 'Prepaid',
+    "pay_account_name" text DEFAULT '',
+    "pay_bank" text DEFAULT '',
+    "pay_number" text DEFAULT '',
+    "pay_account" text DEFAULT '',
+    "landlord_name" text DEFAULT '',
+    "landlord_id_no" text DEFAULT '',
+    "landlord_phone" text DEFAULT '',
+    "tenant_name" text NOT NULL DEFAULT '',
+    "tenant_id_no" text DEFAULT '',
+    "tenant_phone" text DEFAULT '',
+    "tenant_signature" text DEFAULT '',
+    "tenant_signed_at" timestamptz,
+    "tenant_sign_mode" text DEFAULT '',
+    "tenant_id_verified" boolean NOT NULL DEFAULT false,
+    "tenant_token" text NOT NULL UNIQUE,
+    "caretaker_name" text DEFAULT '',
+    "caretaker_signature" text DEFAULT '',
+    "caretaker_signed_at" timestamptz,
+    "caretaker_not_present" boolean NOT NULL DEFAULT false,
+    "landlord_signature" text DEFAULT '',
+    "landlord_signed_at" timestamptz,
+    "landlord_sign_mode" text DEFAULT '',
+    "landlord_token" text NOT NULL UNIQUE,
+    "agent_name" text DEFAULT '',
+    "agent_signature" text DEFAULT '',
+    "agent_stamped_at" timestamptz,
+    "offline_scan_data" text DEFAULT '',
+    "offline_scan_name" text DEFAULT '',
+    "offline_scan_uploaded_by" text DEFAULT '',
+    "offline_scan_uploaded_at" timestamptz,
+    "notes" text DEFAULT '',
+    "created_by" text NOT NULL DEFAULT 'admin',
+    "created_at" timestamptz NOT NULL DEFAULT now(),
+    "updated_at" timestamptz NOT NULL DEFAULT now()
+  );
+ALTER TABLE "agreements" ADD COLUMN IF NOT EXISTS "move_in_approved_at" timestamptz;
+ALTER TABLE "agreements" ADD COLUMN IF NOT EXISTS "move_in_approved_name" text DEFAULT '';
+ALTER TABLE "agreements" ADD COLUMN IF NOT EXISTS "move_in_approved_id_no" text DEFAULT '';
+ALTER TABLE "agreements" ADD COLUMN IF NOT EXISTS "move_in_approval_mode" text DEFAULT '';
+ALTER TABLE "agreements" ADD COLUMN IF NOT EXISTS "move_in_manifest_hash" text DEFAULT '';
+ALTER TABLE "agreements" ADD COLUMN IF NOT EXISTS "move_out_approved_at" timestamptz;
+ALTER TABLE "agreements" ADD COLUMN IF NOT EXISTS "move_out_approved_name" text DEFAULT '';
+ALTER TABLE "agreements" ADD COLUMN IF NOT EXISTS "move_out_approved_id_no" text DEFAULT '';
+ALTER TABLE "agreements" ADD COLUMN IF NOT EXISTS "move_out_approval_mode" text DEFAULT '';
+ALTER TABLE "agreements" ADD COLUMN IF NOT EXISTS "move_out_manifest_hash" text DEFAULT '';
+CREATE TABLE IF NOT EXISTS "agreement_photos" (
+    "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    "agreement_id" uuid NOT NULL REFERENCES "agreements"("id") ON DELETE CASCADE,
+    "stage" text NOT NULL DEFAULT 'move_in',
+    "image_data" text NOT NULL,
+    "sha256" text NOT NULL,
+    "bytes" integer NOT NULL DEFAULT 0,
+    "mime_type" text DEFAULT 'image/jpeg',
+    "caption" text DEFAULT '',
+    "plot_name" text NOT NULL DEFAULT '',
+    "house_no" text NOT NULL DEFAULT '',
+    "uploader_role" text NOT NULL DEFAULT 'admin',
+    "uploader_name" text DEFAULT '',
+    "original_file_date" timestamptz,
+    "original_file_name" text DEFAULT '',
+    "device_stamp_text" text DEFAULT '',
+    "uploaded_at" timestamptz NOT NULL DEFAULT now(),
+    "locked" boolean NOT NULL DEFAULT false,
+    "locked_at" timestamptz
+  );
+CREATE INDEX IF NOT EXISTS "agreement_photos_agreement_idx" ON "agreement_photos" ("agreement_id", "stage");
 CREATE TABLE IF NOT EXISTS "settings" (
     "id" integer PRIMARY KEY DEFAULT 1,
     "agency_name" text NOT NULL DEFAULT 'Ambua Nest Realty Property Management',

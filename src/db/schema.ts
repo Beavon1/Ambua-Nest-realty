@@ -10,6 +10,8 @@ export const plots = pgTable("plots", {
   landlordName: text("landlord_name").default("Beavon Atambo"),
   managementFeePercent: integer("management_fee_percent").default(10),
   caretakerPin: text("caretaker_pin").default("1234"),
+  landlordIdNo: text("landlord_id_no").default(""),
+  landlordPhone: text("landlord_phone").default(""),
   // Plot-level caretaker room
   caretakerRoom: boolean("caretaker_room").notNull().default(false),
   caretakerName: text("caretaker_name").default(""),
@@ -29,6 +31,7 @@ export const tenants = pgTable("tenants", {
   houseNo: text("house_no").notNull(),
   fullName: text("full_name").notNull(),
   phone: text("phone").notNull().default(""),
+  nationalId: text("national_id").default(""),
   monthlyRent: integer("monthly_rent").notNull().default(0),
   securityDeposit: integer("security_deposit").notNull().default(0),
   moveInDate: text("move_in_date").default(""),
@@ -128,6 +131,107 @@ export const notifications = pgTable("notifications", {
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
+/**
+ * Residential Tenancy Agreements — four-party sequential signing
+ * status: Draft → Awaiting Tenant → Awaiting Landlord → Awaiting Agent Stamp → Completed (or Voided)
+ * signMode per party: "online" (signature pad via link / in-app) | "offline" (printed, pen-signed, scan uploaded)
+ */
+export const agreements = pgTable("agreements", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  refNo: text("ref_no").notNull().unique(),
+  status: text("status").notNull().default("Draft"),
+  tenantId: uuid("tenant_id").references(() => tenants.id, { onDelete: "set null" }),
+  plotName: text("plot_name").notNull().default(""),
+  houseNo: text("house_no").notNull().default(""),
+  unitType: text("unit_type").notNull().default("Bed Sitter"),
+  building: text("building").default(""),
+  town: text("town").default("Eldoret"),
+  agreementDate: text("agreement_date").notNull().default(""),
+  startDate: text("start_date").notNull().default(""),
+  monthlyRent: integer("monthly_rent").notNull().default(0),
+  deposit: integer("deposit").notNull().default(0),
+  waterType: text("water_type").notNull().default("Postpaid"),
+  powerType: text("power_type").notNull().default("Prepaid"),
+  payAccountName: text("pay_account_name").default(""),
+  payBank: text("pay_bank").default(""),
+  payNumber: text("pay_number").default(""),
+  payAccount: text("pay_account").default(""),
+  // Landlord / Lessor
+  landlordName: text("landlord_name").default(""),
+  landlordIdNo: text("landlord_id_no").default(""),
+  landlordPhone: text("landlord_phone").default(""),
+  // Tenant / Lessee
+  tenantName: text("tenant_name").notNull().default(""),
+  tenantIdNo: text("tenant_id_no").default(""),
+  tenantPhone: text("tenant_phone").default(""),
+  // Block 1 — Tenant
+  tenantSignature: text("tenant_signature").default(""),
+  tenantSignedAt: timestamp("tenant_signed_at", { withTimezone: true }),
+  tenantSignMode: text("tenant_sign_mode").default(""),
+  tenantIdVerified: boolean("tenant_id_verified").notNull().default(false),
+  tenantToken: text("tenant_token").notNull().unique(),
+  // Block 2 — Caretaker witness (optional)
+  caretakerName: text("caretaker_name").default(""),
+  caretakerSignature: text("caretaker_signature").default(""),
+  caretakerSignedAt: timestamp("caretaker_signed_at", { withTimezone: true }),
+  caretakerNotPresent: boolean("caretaker_not_present").notNull().default(false),
+  // Block 3 — Landlord
+  landlordSignature: text("landlord_signature").default(""),
+  landlordSignedAt: timestamp("landlord_signed_at", { withTimezone: true }),
+  landlordSignMode: text("landlord_sign_mode").default(""),
+  landlordToken: text("landlord_token").notNull().unique(),
+  // Block 4 — Agency / Agent + official stamp
+  agentName: text("agent_name").default(""),
+  agentSignature: text("agent_signature").default(""),
+  agentStampedAt: timestamp("agent_stamped_at", { withTimezone: true }),
+  // Offline signed scan (photo / PDF as data URL)
+  offlineScanData: text("offline_scan_data").default(""),
+  offlineScanName: text("offline_scan_name").default(""),
+  offlineScanUploadedBy: text("offline_scan_uploaded_by").default(""),
+  offlineScanUploadedAt: timestamp("offline_scan_uploaded_at", { withTimezone: true }),
+  notes: text("notes").default(""),
+  // Condition photo approval (per stage). Once set, that stage's photos are hard-locked for ALL roles.
+  moveInApprovedAt: timestamp("move_in_approved_at", { withTimezone: true }),
+  moveInApprovedName: text("move_in_approved_name").default(""),
+  moveInApprovedIdNo: text("move_in_approved_id_no").default(""),
+  moveInApprovalMode: text("move_in_approval_mode").default(""), // online | recorded
+  moveInManifestHash: text("move_in_manifest_hash").default(""),
+  moveOutApprovedAt: timestamp("move_out_approved_at", { withTimezone: true }),
+  moveOutApprovedName: text("move_out_approved_name").default(""),
+  moveOutApprovedIdNo: text("move_out_approved_id_no").default(""),
+  moveOutApprovalMode: text("move_out_approval_mode").default(""),
+  moveOutManifestHash: text("move_out_manifest_hash").default(""),
+  createdBy: text("created_by").notNull().default("admin"),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+/**
+ * Move-In / Move-Out condition photos — APPEND-ONLY evidence records.
+ * No update endpoint exists; rows can only be removed by Admin BEFORE the tenant approves the stage.
+ * sha256 is computed server-side from the image bytes at upload and never changes.
+ */
+export const agreementPhotos = pgTable("agreement_photos", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  agreementId: uuid("agreement_id").references(() => agreements.id, { onDelete: "cascade" }).notNull(),
+  stage: text("stage").notNull().default("move_in"), // move_in | move_out
+  imageData: text("image_data").notNull(), // data:image/jpeg;base64,...
+  sha256: text("sha256").notNull(),
+  bytes: integer("bytes").notNull().default(0),
+  mimeType: text("mime_type").default("image/jpeg"),
+  caption: text("caption").default(""),
+  plotName: text("plot_name").notNull().default(""),
+  houseNo: text("house_no").notNull().default(""),
+  uploaderRole: text("uploader_role").notNull().default("admin"), // admin (Agent) | caretaker
+  uploaderName: text("uploader_name").default(""),
+  originalFileDate: timestamp("original_file_date", { withTimezone: true }),
+  originalFileName: text("original_file_name").default(""),
+  deviceStampText: text("device_stamp_text").default(""),
+  uploadedAt: timestamp("uploaded_at", { withTimezone: true }).defaultNow().notNull(),
+  locked: boolean("locked").notNull().default(false),
+  lockedAt: timestamp("locked_at", { withTimezone: true }),
+});
+
 export const settings = pgTable("settings", {
   id: integer("id").primaryKey().default(1),
   agencyName: text("agency_name").notNull().default("Ambua Nest Realty Property Management"),
@@ -158,4 +262,6 @@ export type Tenant = typeof tenants.$inferSelect;
 export type VacantUnit = typeof vacantUnits.$inferSelect;
 export type Payment = typeof payments.$inferSelect;
 export type Notification = typeof notifications.$inferSelect;
+export type Agreement = typeof agreements.$inferSelect;
+export type AgreementPhoto = typeof agreementPhotos.$inferSelect;
 export type Setting = typeof settings.$inferSelect;

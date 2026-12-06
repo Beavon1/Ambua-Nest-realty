@@ -27,6 +27,7 @@ function tenantValues(body: any, plotId: string | null) {
     houseNo: String(body.houseNo || "").trim(),
     fullName: String(body.fullName || "").trim(),
     phone: body.phone || "",
+    nationalId: String(body.nationalId || "").trim(),
     monthlyRent: Number(body.monthlyRent) || 0,
     securityDeposit: Number(body.securityDeposit) || 0,
     moveInDate: body.moveInDate || "",
