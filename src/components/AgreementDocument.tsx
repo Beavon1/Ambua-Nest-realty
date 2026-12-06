@@ -1,6 +1,7 @@
 "use client";
 import { AGENCY_NAME, AGENCY_TAGLINE, AGREEMENT_TITLE, AGREEMENT_SUBTITLE, buildSections, dateParts, fmtDateTime, type AgreementLike } from "@/lib/agreement-text";
 import { PhotoCard, ApprovalBadge, STAGE_LABEL, type ConditionPhoto, type Approvals } from "./ConditionPhotos";
+import OfficialStamp from "./OfficialStamp";
 
 export type DocAgreement = AgreementLike & {
   tenantSignature?: string | null; caretakerSignature?: string | null; landlordSignature?: string | null; agentSignature?: string | null;
@@ -64,6 +65,7 @@ export default function AgreementDocument({ a, logoSrc, stampSrc, agentPhone, ph
           return (
             <div key={st} className="mt-3 break-inside-avoid">
               <div className="flex flex-wrap items-center justify-between gap-2"><div className="font-bold text-xs">{st === "move_in" ? "Before Move-In" : "Move-Out"} — {list.length} photo{list.length === 1 ? "" : "s"}</div><ApprovalBadge s={ap} label={STAGE_LABEL[st]} /></div>
+              {ap?.approvedAt && <div className="mt-2 flex justify-end"><OfficialStamp kind="inspection" refCode={`ANR-INS-${st === "move_in" ? "IN" : "OUT"}-${a.refNo}`} dateText={fmtDateTime(ap.approvedAt)} place={`H${a.houseNo} • ${a.plotName}`} stampSrc={stampSrc} size="sm" /></div>}
               {list.length > 0 && <div className="grid grid-cols-2 gap-2 mt-2">{list.map(p => <PhotoCard key={p.id} p={p} approval={ap} />)}</div>}
               {list.length === 0 && <div className="text-[11px] text-slate-400 mt-1">No {st === "move_in" ? "move-in" : "move-out"} photos recorded{st === "move_out" ? " (recorded when the tenant vacates)" : ""}.</div>}
             </div>
@@ -94,7 +96,10 @@ export default function AgreementDocument({ a, logoSrc, stampSrc, agentPhone, ph
         </div>
       )}
       <div className="text-right text-[11px] text-slate-500 mt-3">Tenant initials: ______ &nbsp; Landlord initials: ______</div>
-      <div className="text-center text-[10px] text-slate-400 mt-4 border-t border-slate-200 pt-2">{AGENCY_NAME} • {AGREEMENT_TITLE} • Ref {a.refNo}</div>
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t-2 border-[#0F3D2E] pt-3">
+        <div className="text-[10px] text-slate-500">{AGENCY_NAME} • {AGREEMENT_TITLE}<br />Ref {a.refNo} • {a.status}</div>
+        <OfficialStamp kind={a.agentStampedAt ? "approved" : "official"} refCode={a.refNo} dateText={a.agentStampedAt ? fmtDateTime(a.agentStampedAt) : undefined} place={`H${a.houseNo} • ${a.plotName}`} stampSrc={stampSrc} size="sm" />
+      </div>
     </div>
   );
 }

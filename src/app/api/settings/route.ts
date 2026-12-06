@@ -20,7 +20,7 @@ const DEFAULTS = {
   landlordBank: "Equity Bank",
   landlordPaybill: "247247",
   landlordAccount: "407352",
-  landlordName: "Beavon Atambo",
+  landlordName: "Benedict Nyatangi",
   managementFeePercent: 10,
   caretakerPin: "1234",
   adminPin: "1234",

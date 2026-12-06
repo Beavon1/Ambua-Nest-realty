@@ -1,7 +1,8 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { apiGet, apiPost, apiDelete } from "@/lib/safe-fetch";
-import { fmtDateTime } from "@/lib/agreement-text";
+import { fmtDateTime, AGENCY_NAME } from "@/lib/agreement-text";
+import OfficialStamp from "./OfficialStamp";
 
 export type ConditionPhoto = { id: string; stage: "move_in" | "move_out" | string; imageData: string; sha256: string; bytes: number; caption: string | null; plotName: string; houseNo: string; uploaderRole: string; uploaderName: string | null; originalFileDate: string | null; originalFileName: string | null; deviceStampText: string | null; uploadedAt: string; locked: boolean; lockedAt: string | null };
 export type StageApproval = { approvedAt: string | null; name: string | null; idNo: string; mode: string | null; manifestHash: string | null };
@@ -170,6 +171,7 @@ export default function ConditionPhotos({ agreementId, token, role, houseNo, plo
               <div className="font-extrabold">{st === "move_in" ? "🏠 Before Move-In" : "🚪 Move-Out"} condition photos <span className="text-xs text-slate-500 font-semibold">({list.length})</span></div>
               <ApprovalBadge s={ap} label={STAGE_LABEL[st]} />
             </div>
+            {ap?.approvedAt && <div className="mt-2 flex justify-end"><OfficialStamp kind="inspection" refCode={`ANR-INS-${st === "move_in" ? "IN" : "OUT"}-${houseNo}`} dateText={fmtDateTime(ap.approvedAt)} place={`H${houseNo} • ${plotName}`} size="sm" /></div>}
             {list.length === 0 ? <div className="text-xs text-slate-400 mt-2">No photos recorded for this stage yet.</div> : (
               <div className={`grid ${compact ? "grid-cols-2" : "grid-cols-2 md:grid-cols-3"} gap-3 mt-3`}>{list.map(p => <PhotoCard key={p.id} p={p} approval={ap} canDelete={canDelete} onDelete={() => remove(p)} />)}</div>
             )}

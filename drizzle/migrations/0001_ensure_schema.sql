@@ -1,6 +1,8 @@
 -- Ambua Nest Realty — idempotent schema migration
 -- Safe to run multiple times. Run with:
 --   psql "$DATABASE_URL" -f drizzle/migrations/0001_ensure_schema.sql
+--
+-- Roles: AGENT / MANAGER = Beavon Atambo  •  LANDLORD = Benedict Nyatangi
 
 BEGIN;
 
@@ -13,7 +15,7 @@ CREATE TABLE IF NOT EXISTS "plots" (
 ALTER TABLE "plots" ADD COLUMN IF NOT EXISTS "landlord_bank" text DEFAULT 'Equity Bank';
 ALTER TABLE "plots" ADD COLUMN IF NOT EXISTS "landlord_paybill" text DEFAULT '247247';
 ALTER TABLE "plots" ADD COLUMN IF NOT EXISTS "landlord_account" text DEFAULT '407352';
-ALTER TABLE "plots" ADD COLUMN IF NOT EXISTS "landlord_name" text DEFAULT 'Beavon Atambo';
+ALTER TABLE "plots" ADD COLUMN IF NOT EXISTS "landlord_name" text DEFAULT 'Benedict Nyatangi';
 ALTER TABLE "plots" ADD COLUMN IF NOT EXISTS "management_fee_percent" integer DEFAULT 10;
 ALTER TABLE "plots" ADD COLUMN IF NOT EXISTS "caretaker_pin" text DEFAULT '1234';
 ALTER TABLE "plots" ADD COLUMN IF NOT EXISTS "caretaker_room" boolean NOT NULL DEFAULT false;
@@ -228,7 +230,7 @@ ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "paybill_name" text DEFAULT 'Ben
 ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "landlord_bank" text DEFAULT 'Equity Bank';
 ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "landlord_paybill" text DEFAULT '247247';
 ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "landlord_account" text DEFAULT '407352';
-ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "landlord_name" text DEFAULT 'Beavon Atambo';
+ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "landlord_name" text DEFAULT 'Benedict Nyatangi';
 ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "management_fee_percent" integer DEFAULT 10;
 ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "caretaker_pin" text DEFAULT '1234';
 ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "admin_pin" text DEFAULT '1234';

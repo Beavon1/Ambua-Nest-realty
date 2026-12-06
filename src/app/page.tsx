@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { apiFetch, apiGet, apiPost, apiPut, apiDelete, setApiRole } from "@/lib/safe-fetch";
 import AgreementPanel from "@/components/AgreementPanel";
+import OfficialStamp, { StampChip } from "@/components/OfficialStamp";
 
 /* ---------- Types ---------- */
 type Plot = { id: string; name: string; location?: string; landlordBank?: string; landlordPaybill?: string; landlordAccount?: string; landlordName?: string; landlordIdNo?: string; landlordPhone?: string; managementFeePercent?: number; caretakerPin?: string; caretakerRoom?: boolean; caretakerName?: string; caretakerPhone?: string; caretakerRoomNotes?: string };
@@ -219,7 +220,7 @@ export default function Home() {
     landlordBank: "Equity Bank",
     landlordPaybill: "247247",
     landlordAccount: "407352",
-    landlordName: "Beavon Atambo",
+    landlordName: "Benedict Nyatangi",
     managementFeePercent: 10,
     caretakerPin: "1234",
     adminPin: "1234",
@@ -275,6 +276,7 @@ export default function Home() {
 
   // Receipt modal
   const [receipt, setReceipt] = useState<Payment | null>(null);
+  const [statementTenant, setStatementTenant] = useState<Tenant | null>(null);
 
   // Full-payment message modal
   const [msgTenant, setMsgTenant] = useState<Tenant | null>(null);
@@ -289,7 +291,7 @@ export default function Home() {
 
   // Plot form
   const [editingPlotId, setEditingPlotId] = useState<string | null>(null);
-  const EMPTY_PLOT = { name: "", location: "Eldoret", landlordBank: "Equity Bank", landlordPaybill: "247247", landlordAccount: "407352", landlordName: "Beavon Atambo", landlordIdNo: "", landlordPhone: "", managementFeePercent: "10", caretakerPin: "1234", caretakerRoom: false, caretakerName: "", caretakerPhone: "", caretakerRoomNotes: "" };
+  const EMPTY_PLOT = { name: "", location: "Eldoret", landlordBank: "Equity Bank", landlordPaybill: "247247", landlordAccount: "407352", landlordName: "Benedict Nyatangi", landlordIdNo: "", landlordPhone: "", managementFeePercent: "10", caretakerPin: "1234", caretakerRoom: false, caretakerName: "", caretakerPhone: "", caretakerRoomNotes: "" };
   const [newPlot, setNewPlot] = useState({ ...EMPTY_PLOT });
   const [showGuide, setShowGuide] = useState(true);
 
@@ -552,7 +554,7 @@ export default function Home() {
       }
       if (sr.ok && sr.data) {
         const s = sr.data;
-        const mapped = { agencyName: s.agencyName, managerName: s.managerName, phone: s.phone, location: s.location, messageTemplate: s.messageTemplate || DEFAULT_TEMPLATE, reminderTemplate: s.reminderTemplate || DEFAULT_REMINDER, paybillBank: s.paybillBank || "HFCB", paybillNumber: s.paybillNumber || "100400", paybillAccount: s.paybillAccount || "Benom", paybillName: s.paybillName || "Benom Enterprises", landlordBank: s.landlordBank || "Equity Bank", landlordPaybill: s.landlordPaybill || "247247", landlordAccount: s.landlordAccount || "407352", landlordName: s.landlordName || "Beavon Atambo", managementFeePercent: s.managementFeePercent ?? 10, caretakerPin: s.caretakerPin || "1234", adminPin: s.adminPin || "1234", landlordPin: s.landlordPin || "1234", logoData: s.logoData || "", stampData: s.stampData || "" };
+        const mapped = { agencyName: s.agencyName, managerName: s.managerName, phone: s.phone, location: s.location, messageTemplate: s.messageTemplate || DEFAULT_TEMPLATE, reminderTemplate: s.reminderTemplate || DEFAULT_REMINDER, paybillBank: s.paybillBank || "HFCB", paybillNumber: s.paybillNumber || "100400", paybillAccount: s.paybillAccount || "Benom", paybillName: s.paybillName || "Benom Enterprises", landlordBank: s.landlordBank || "Equity Bank", landlordPaybill: s.landlordPaybill || "247247", landlordAccount: s.landlordAccount || "407352", landlordName: s.landlordName || "Benedict Nyatangi", managementFeePercent: s.managementFeePercent ?? 10, caretakerPin: s.caretakerPin || "1234", adminPin: s.adminPin || "1234", landlordPin: s.landlordPin || "1234", logoData: s.logoData || "", stampData: s.stampData || "" };
         setSettings(mapped);
         setSForm(mapped);
       }
@@ -1227,7 +1229,7 @@ export default function Home() {
 
   function editPlot(p: Plot) {
     setEditingPlotId(p.id);
-    setNewPlot({ name: p.name, location: p.location || "Eldoret", landlordBank: p.landlordBank || "Equity Bank", landlordPaybill: p.landlordPaybill || "247247", landlordAccount: p.landlordAccount || "407352", landlordName: p.landlordName || "Beavon Atambo", landlordIdNo: p.landlordIdNo || "", landlordPhone: p.landlordPhone || "", managementFeePercent: String(p.managementFeePercent ?? 10), caretakerPin: p.caretakerPin || "1234", caretakerRoom: !!p.caretakerRoom, caretakerName: p.caretakerName || "", caretakerPhone: p.caretakerPhone || "", caretakerRoomNotes: p.caretakerRoomNotes || "" });
+    setNewPlot({ name: p.name, location: p.location || "Eldoret", landlordBank: p.landlordBank || "Equity Bank", landlordPaybill: p.landlordPaybill || "247247", landlordAccount: p.landlordAccount || "407352", landlordName: p.landlordName || "Benedict Nyatangi", landlordIdNo: p.landlordIdNo || "", landlordPhone: p.landlordPhone || "", managementFeePercent: String(p.managementFeePercent ?? 10), caretakerPin: p.caretakerPin || "1234", caretakerRoom: !!p.caretakerRoom, caretakerName: p.caretakerName || "", caretakerPhone: p.caretakerPhone || "", caretakerRoomNotes: p.caretakerRoomNotes || "" });
     setActiveTab("plots");
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
@@ -1323,6 +1325,8 @@ export default function Home() {
       } else {
         csv = ["Plot,House No,Unit Type,Tenant Name,Phone,Monthly Rent,Rent Due Day,Electricity Bill,Water Bill,Penalty,Total Monthly Due,Security Deposit,Move-In Date,Status,Caretaker Room,Caretaker Name,Caretaker Phone,Water Type,Water Meter No,Power Type,Power Meter No", ...tenants.map(t => [`"${t.plotName}"`, t.houseNo, `"${unitTypeOf(t)}"`, `"${t.fullName}"`, t.phone, t.monthlyRent, t.rentDueDay || 5, t.electricityBill || 0, t.waterBill || 0, t.penaltyAmount || 0, (t.monthlyRent || 0) + (t.electricityBill || 0) + (t.waterBill || 0), t.securityDeposit, t.moveInDate, t.status, hasCaretakerRoom(t) ? "Yes" : "No", `"${t.caretakerName || ""}"`, t.caretakerPhone || "", waterTypeOf(t), t.waterMeterNo || "", powerTypeOf(t), t.powerMeterNo || ""].join(","))].join("\n");
       }
+      const stampLines = `\n"AMBUA NEST REALTY — Where every nest becomes a home — ${type.toUpperCase()} EXPORT"\n"OFFICIAL AGENCY STAMP — Ref ANR-${type.slice(0, 3).toUpperCase()}-${todayISO().replace(/-/g, "")} — Generated ${todayISO()} • Eldoret, Kenya"`;
+      csv = csv + stampLines;
       const blob = new Blob([csv], { type: "text/csv" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -1824,8 +1828,8 @@ export default function Home() {
     const penalties = landlordActive.reduce((s, t) => s + penaltyFor(t, monthFilter, paidForTenant(t.id, monthFilter)), 0);
     const payout = Math.max(0, collected - fee);
     const payoutInfo = landlordPlot === "all"
-      ? { bank: settings.landlordBank || "Equity Bank", paybill: settings.landlordPaybill || "247247", account: settings.landlordAccount || "407352", name: settings.landlordName || "Beavon Atambo", feePct }
-      : (() => { const pl = plots.find(p => p.name === landlordPlot); return { bank: pl?.landlordBank || settings.landlordBank || "Equity Bank", paybill: pl?.landlordPaybill || settings.landlordPaybill || "247247", account: pl?.landlordAccount || settings.landlordAccount || "407352", name: pl?.landlordName || settings.landlordName || "Beavon Atambo", feePct }; })();
+      ? { bank: settings.landlordBank || "Equity Bank", paybill: settings.landlordPaybill || "247247", account: settings.landlordAccount || "407352", name: settings.landlordName || "Benedict Nyatangi", feePct }
+      : (() => { const pl = plots.find(p => p.name === landlordPlot); return { bank: pl?.landlordBank || settings.landlordBank || "Equity Bank", paybill: pl?.landlordPaybill || settings.landlordPaybill || "247247", account: pl?.landlordAccount || settings.landlordAccount || "407352", name: pl?.landlordName || settings.landlordName || "Benedict Nyatangi", feePct }; })();
     return { totalUnits, occupied, vacant, expected, collected, balance, rate, fee, feePct, penalties, payout, payoutInfo };
   }, [landlordTenants, landlordActive, payments, monthFilter, landlordPlot, plots, settings]);
   const landlordUnitRows = useMemo(() => {
@@ -1861,8 +1865,8 @@ export default function Home() {
     const penalties = moneyTenants.reduce((s, t) => s + penaltyFor(t, monthFilter, paidForTenant(t.id, monthFilter)), 0);
     const payout = Math.max(0, approved - fee);
     const payoutInfo = activeMoneyPlot === "all"
-      ? { bank: settings.landlordBank || "Equity Bank", paybill: settings.landlordPaybill || "247247", account: settings.landlordAccount || "407352", name: settings.landlordName || "Beavon Atambo" }
-      : (() => { const pl = plots.find(p => p.name === activeMoneyPlot); return { bank: pl?.landlordBank || settings.landlordBank || "Equity Bank", paybill: pl?.landlordPaybill || settings.landlordPaybill || "247247", account: pl?.landlordAccount || settings.landlordAccount || "407352", name: pl?.landlordName || settings.landlordName || "Beavon Atambo" }; })();
+      ? { bank: settings.landlordBank || "Equity Bank", paybill: settings.landlordPaybill || "247247", account: settings.landlordAccount || "407352", name: settings.landlordName || "Benedict Nyatangi" }
+      : (() => { const pl = plots.find(p => p.name === activeMoneyPlot); return { bank: pl?.landlordBank || settings.landlordBank || "Equity Bank", paybill: pl?.landlordPaybill || settings.landlordPaybill || "247247", account: pl?.landlordAccount || settings.landlordAccount || "407352", name: pl?.landlordName || settings.landlordName || "Benedict Nyatangi" }; })();
     return { approved, pending, feePct, fee, penalties, payout, payoutInfo };
   }, [moneyPayments, moneyTenants, activeMoneyPlot, plots, settings, monthFilter]);
 
@@ -2177,8 +2181,11 @@ export default function Home() {
 
               {/* Plot performance */}
               <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-                <div className="p-5 pb-3 flex justify-between items-center">
-                  <h3 className="font-extrabold text-slate-900">Plot Performance — {monthLabel(monthFilter)}</h3>
+                <div className="p-5 pb-3 flex flex-wrap justify-between items-center gap-2">
+                  <div>
+                    <h3 className="font-extrabold text-slate-900">Plot Performance — {monthLabel(monthFilter)}</h3>
+                    <div className="mt-1"><StampChip kind="statement" refCode={`ANR-PLT-${monthFilter.replace("-", "")}`} dateText={todayISO()} /></div>
+                  </div>
                   <button onClick={() => exportCSV("summary")} className="text-xs font-bold text-emerald-700 bg-emerald-50 px-3 py-1.5 rounded-full hover:bg-emerald-100">Export CSV</button>
                 </div>
                 <div className="overflow-x-auto">
@@ -2203,6 +2210,7 @@ export default function Home() {
                     </tbody>
                   </table>
                 </div>
+                <div className="px-4 pb-4 flex justify-end"><OfficialStamp kind="statement" refCode={`ANR-PLT-${monthFilter.replace("-", "")}`} place={plotFilter === "all" ? "All plots" : plotFilter} stampSrc={stampSrc} size="sm" /></div>
               </div>
 
               {/* Status breakdown */}
@@ -2545,6 +2553,7 @@ export default function Home() {
                           )}
                           {overdue && <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-red-600 text-white">⏰ Overdue — Due {dueDateLabel(t, monthFilter)}</span>}
                           {t.vacateRequestStatus === "Pending Approval" && <span className="inline-flex items-center gap-1 text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300">🚪 Vacate requested{t.vacateRequestDate ? ` for ${t.vacateRequestDate}` : ""} <button onClick={() => reviewVacate(t, "approve")} className="bg-emerald-600 text-white px-1.5 py-0.5 rounded">Approve</button><button onClick={() => reviewVacate(t, "reject")} className="bg-red-600 text-white px-1.5 py-0.5 rounded">Reject</button></span>}
+                          {t.vacateRequestStatus === "Approved" && <StampChip kind="clearance" refCode={`ANR-VAC-${t.plotName.replace(/[^A-Za-z0-9]+/g, "").slice(0, 6).toUpperCase()}-${t.houseNo}`} dateText={(t.vacateRequestDate || "").slice(0, 10) || todayISO()} />}
                           {t.onboardedBy === "caretaker" && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200" title="Onboarded by caretaker">🧑‍🔧 onboarded by caretaker</span>}
                         </div>
                         <div className="text-sm text-slate-600 mt-0.5">{t.plotName} • <b>House {t.houseNo}</b> • {t.phone || "No phone"} • <span className="text-xs">Due: {dueDateLabel(t, monthFilter)} (Day {t.rentDueDay || 5})</span></div>
@@ -2573,6 +2582,7 @@ export default function Home() {
                         {(t.status === "Active" || t.status === "Notice Given") && <button onClick={() => confirmMoveOut(t)} className="text-xs font-bold bg-slate-100 text-slate-700 border border-slate-300 px-3 py-2 rounded-lg">🏚️ Mark Vacant</button>}
                         {(t.status === "Vacant" || t.status === "Vacated") && <button onClick={async () => { const payload = { ...t, status: "Active", noticeDate: "", expectedMoveOut: "", noticeNotes: "" }; const r = await apiPut<Tenant>("/api/tenants", payload); if (r.ok && r.data) { setTenants(prev => prev.map(x => x.id === t.id ? r.data! : x)); showToast("✓ Re-activated tenant"); } else showToast(`❌ ${r.error}`); }} className="text-xs font-bold bg-emerald-600 text-white px-3 py-2 rounded-lg">↩ Re-activate</button>}
                         <button onClick={() => { setPForm(p => ({ ...p, tenantId: t.id, amount: bal ? String(bal) : "", forMonth: monthFilter })); setActiveTab("payments"); }} className="text-xs font-bold bg-emerald-600 text-white px-3 py-2 rounded-lg">Collect</button>
+                        <button onClick={() => setStatementTenant(t)} className="text-xs font-bold bg-indigo-600 text-white px-3 py-2 rounded-lg">📄 Statement</button>
                         {t.phone && <a href={telLink(t.phone)} className="text-xs font-bold bg-slate-900 text-white px-3 py-2 rounded-lg text-center">📞 Call</a>}
                         {t.phone && <a href={waLink(t.phone, bal > 0 ? generateReminderMessage(t) : generateFullPaymentMessage(t))} target="_blank" rel="noreferrer" className="text-xs font-bold bg-green-500 text-white px-3 py-2 rounded-lg text-center">💬 WhatsApp</a>}
                         {t.phone && <a href={smsLink(t.phone, bal > 0 ? generateReminderMessage(t) : generateFullPaymentMessage(t))} className="text-xs font-bold bg-amber-500 text-[#0F3D2E] px-3 py-2 rounded-lg text-center">📱 SMS</a>}
@@ -2723,6 +2733,7 @@ export default function Home() {
                 <div>
                   <h3 className="font-extrabold text-slate-900">Payment Transactions Ledger</h3>
                   <p className="text-xs text-slate-500">{displayedPayments.length} records • Sorted by date • {plotFilter === "all" ? "All Plots" : plotFilter}</p>
+                  <div className="mt-1"><StampChip kind="statement" refCode={`ANR-LGR-${monthFilter.replace("-", "")}`} dateText={todayISO()} /></div>
                   <div className="flex gap-1.5 mt-2">
                     {["all", "Pending", "Approved", "Not Approved"].map(sf => (
                       <button key={sf} onClick={() => setPaymentStatusFilter(sf)} className={`text-[11px] font-bold px-2.5 py-1 rounded-full border ${paymentStatusFilter === sf ? "bg-[#0F3D2E] text-white border-[#0F3D2E]" : "bg-white text-slate-600 border-slate-200"}`}>
@@ -2775,6 +2786,10 @@ export default function Home() {
                     {displayedPayments.length === 0 && <tr><td colSpan={9} className="text-center py-10 text-slate-400">No payments found</td></tr>}
                   </tbody>
                 </table>
+              </div>
+              <div className="p-4 flex flex-wrap items-center justify-between gap-2 bg-slate-50 border-t border-slate-100">
+                <span className="text-[11px] text-slate-500">{displayedPayments.length} entries • {plotFilter === "all" ? "All plots" : plotFilter} • {monthLabel(monthFilter)}</span>
+                <OfficialStamp kind="statement" refCode={`ANR-LGR-${monthFilter.replace("-", "")}`} place={plotFilter === "all" ? "All plots" : plotFilter} stampSrc={stampSrc} size="sm" />
               </div>
             </div>
           </div>
@@ -3179,10 +3194,11 @@ export default function Home() {
                 {(() => {
                   const approvedCollected = payments.filter(p => (landlordPlot === "all" || p.plotName === landlordPlot) && p.forMonth === monthFilter && isApproved(p)).reduce((x, p) => x + p.amount, 0);
                   const pendingCollected = payments.filter(p => (landlordPlot === "all" || p.plotName === landlordPlot) && p.forMonth === monthFilter && isAwaiting(p)).reduce((x, p) => x + p.amount, 0);
+                  const stmtRef = `ANR-STM-${(landlordPlot === "all" ? "ALL" : landlordPlot.replace(/[^A-Za-z0-9]+/g, "").slice(0, 8).toUpperCase())}-${monthFilter.replace("-", "")}`;
                   return approvedCollected > 0 ? (
                     <div className="mt-5 flex items-center justify-between gap-3">
                       <div className="text-[11px] text-slate-500">{pendingCollected > 0 && <div className="text-amber-700 font-bold">⏳ {fmt(pendingCollected)} still pending approval (excluded from stamp)</div>}<div className="font-bold text-emerald-700 mt-1">✓ APPROVED COLLECTIONS</div><div>{settings.managerName} • {todayISO()}</div></div>
-                      <img src={stampSrc} alt="Official Stamp" className="w-32 h-32 object-contain rotate-[-8deg] opacity-90" />
+                      <OfficialStamp kind="approved" refCode={stmtRef} place={landlordPlot === "all" ? "All owned plots" : landlordPlot} stampSrc={stampSrc} />
                     </div>
                   ) : (
                     <div className="mt-5 flex justify-center"><span className="bg-amber-100 text-amber-800 border border-amber-300 text-xs font-extrabold px-4 py-2 rounded-full tracking-wider">⏳ AWAITING ADMIN APPROVAL — NO STAMP</span></div>
@@ -3378,10 +3394,11 @@ export default function Home() {
                   <div className="bg-slate-900 text-white p-4 rounded-xl text-center"><div className="text-[11px] font-bold uppercase tracking-wider text-amber-300">Agency Commission Payout Account</div><div className="font-extrabold mt-1">{moneyTotals.payoutInfo.bank} • Paybill {moneyTotals.payoutInfo.paybill} • Account {moneyTotals.payoutInfo.account}</div><div className="text-sm text-slate-300">Name: {moneyTotals.payoutInfo.name} • Agent fee ({moneyTotals.feePct}%) = {fmt(moneyTotals.fee)}</div></div>
                 </div>
 
+                <div className="mt-3 flex justify-center"><StampChip kind="statement" refCode={`ANR-STM-${(activeMoneyPlot === "all" ? "ALL" : activeMoneyPlot.replace(/[^A-Za-z0-9]+/g, "").slice(0, 8).toUpperCase())}-${monthFilter.replace("-", "")}`} dateText={todayISO()} /></div>
                 {moneyTotals.approved > 0 ? (
-                  <div className="mt-5 flex items-center justify-end gap-4">
+                  <div className="mt-4 flex items-center justify-end gap-4">
                     <div className="text-right text-[11px] text-slate-500"><div className="font-bold text-emerald-700">APPROVED BY ADMIN</div><div>{settings.managerName} • {todayISO()}</div></div>
-                    <img src={stampSrc} alt="Official Stamp" className="w-32 h-32 object-contain rotate-[-8deg] opacity-90" />
+                    <OfficialStamp kind="approved" refCode={`ANR-STM-${(activeMoneyPlot === "all" ? "ALL" : activeMoneyPlot.replace(/[^A-Za-z0-9]+/g, "").slice(0, 8).toUpperCase())}-${monthFilter.replace("-", "")}`} place={activeMoneyPlot === "all" ? "All plots" : activeMoneyPlot} stampSrc={stampSrc} />
                   </div>
                 ) : (
                   <div className="mt-5 flex justify-center"><span className="bg-amber-100 text-amber-800 border border-amber-300 text-xs font-extrabold px-4 py-2 rounded-full tracking-wider">⏳ AWAITING ADMIN APPROVAL — NO STAMP</span></div>
@@ -3527,14 +3544,14 @@ export default function Home() {
                   )}
                 </div>
                 <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2">
-                  <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">🏦 Agency Commission Payout Account (per plot)</div>
+                  <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">🏦 Landlord Payout / Agency Commission Account (per plot)</div>
                   <div className="grid grid-cols-2 gap-2">
                     <div><label className="text-[11px] font-bold text-slate-600">Bank</label><input value={newPlot.landlordBank} onChange={e => setNewPlot({ ...newPlot, landlordBank: e.target.value })} className="mt-1 w-full border border-slate-300 rounded-lg px-2 py-2 text-sm outline-none bg-white" /></div>
                     <div><label className="text-[11px] font-bold text-slate-600">Paybill</label><input value={newPlot.landlordPaybill} onChange={e => setNewPlot({ ...newPlot, landlordPaybill: e.target.value })} className="mt-1 w-full border border-slate-300 rounded-lg px-2 py-2 text-sm outline-none bg-white" /></div>
                   </div>
                   <div className="grid grid-cols-2 gap-2">
                     <div><label className="text-[11px] font-bold text-slate-600">Account No.</label><input value={newPlot.landlordAccount} onChange={e => setNewPlot({ ...newPlot, landlordAccount: e.target.value })} className="mt-1 w-full border border-slate-300 rounded-lg px-2 py-2 text-sm outline-none bg-white" /></div>
-                    <div><label className="text-[11px] font-bold text-slate-600">Account Name</label><input value={newPlot.landlordName} onChange={e => setNewPlot({ ...newPlot, landlordName: e.target.value })} className="mt-1 w-full border border-slate-300 rounded-lg px-2 py-2 text-sm outline-none bg-white" /></div>
+                    <div><label className="text-[11px] font-bold text-slate-600">Landlord Name (Account Name)</label><input value={newPlot.landlordName} onChange={e => setNewPlot({ ...newPlot, landlordName: e.target.value })} placeholder="Benedict Nyatangi" className="mt-1 w-full border border-slate-300 rounded-lg px-2 py-2 text-sm outline-none bg-white" /></div>
                   </div>
                   <div><label className="text-[11px] font-bold text-slate-600">Management Fee %</label><input type="number" value={newPlot.managementFeePercent} onChange={e => setNewPlot({ ...newPlot, managementFeePercent: e.target.value })} className="mt-1 w-full border border-slate-300 rounded-lg px-2 py-2 text-sm outline-none bg-white" /></div>
                   <div className="grid grid-cols-2 gap-2">
@@ -3640,7 +3657,7 @@ export default function Home() {
                 <p className="text-xs text-slate-500">Shown on header and printed receipts. Edit and Save — no restart needed.</p>
                 <form onSubmit={saveSettings} className="mt-4 space-y-3">
                   <div><label className="text-xs font-bold text-slate-600">Agency Name</label><input value={sForm.agencyName} onChange={e => setSForm({ ...sForm, agencyName: e.target.value })} className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-2.5 text-sm outline-none" /></div>
-                  <div><label className="text-xs font-bold text-slate-600">Manager / Account Name</label><input value={sForm.managerName} onChange={e => setSForm({ ...sForm, managerName: e.target.value })} className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-2.5 text-sm outline-none" /></div>
+                  <div><label className="text-xs font-bold text-slate-600">Agent / Manager Account Name (Beavon Atambo)</label><input value={sForm.managerName} onChange={e => setSForm({ ...sForm, managerName: e.target.value })} className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-2.5 text-sm outline-none" /></div>
                   <div className="grid grid-cols-2 gap-3">
                     <div><label className="text-xs font-bold text-slate-600">Phone</label><input value={sForm.phone} onChange={e => setSForm({ ...sForm, phone: e.target.value })} className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-2.5 text-sm outline-none" /></div>
                     <div><label className="text-xs font-bold text-slate-600">Location</label><input value={sForm.location} onChange={e => setSForm({ ...sForm, location: e.target.value })} className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-2.5 text-sm outline-none" /></div>
@@ -3670,14 +3687,14 @@ export default function Home() {
                     <button type="button" onClick={() => setSForm({ ...sForm, reminderTemplate: DEFAULT_REMINDER })} className="text-[11px] font-bold text-orange-700 bg-orange-50 px-2 py-1 rounded-full mt-1">Reset to Default Reminder</button>
                   </div>
                   <div className="bg-slate-900 text-white rounded-xl p-3 space-y-3">
-                    <div className="text-xs font-extrabold uppercase tracking-wider text-slate-300">🏦 Agency Commission Payout Account (Global Defaults)</div>
+                    <div className="text-xs font-extrabold uppercase tracking-wider text-slate-300">🏦 Landlord Payout / Agency Commission Account (Global Defaults)</div>
                     <div className="grid grid-cols-2 gap-3">
                       <div><label className="text-xs font-bold text-slate-300">Bank</label><input value={sForm.landlordBank || ""} onChange={e => setSForm({ ...sForm, landlordBank: e.target.value })} placeholder="Equity Bank" className="mt-1 w-full border border-slate-600 rounded-xl px-3 py-2.5 text-sm outline-none bg-slate-800 text-white" /></div>
                       <div><label className="text-xs font-bold text-slate-300">Paybill</label><input value={sForm.landlordPaybill || ""} onChange={e => setSForm({ ...sForm, landlordPaybill: e.target.value })} placeholder="247247" className="mt-1 w-full border border-slate-600 rounded-xl px-3 py-2.5 text-sm outline-none bg-slate-800 text-white" /></div>
                     </div>
                     <div className="grid grid-cols-2 gap-3">
                       <div><label className="text-xs font-bold text-slate-300">Account No.</label><input value={sForm.landlordAccount || ""} onChange={e => setSForm({ ...sForm, landlordAccount: e.target.value })} placeholder="407352" className="mt-1 w-full border border-slate-600 rounded-xl px-3 py-2.5 text-sm outline-none bg-slate-800 text-white" /></div>
-                      <div><label className="text-xs font-bold text-slate-300">Account Name</label><input value={sForm.landlordName || ""} onChange={e => setSForm({ ...sForm, landlordName: e.target.value })} placeholder="Beavon Atambo" className="mt-1 w-full border border-slate-600 rounded-xl px-3 py-2.5 text-sm outline-none bg-slate-800 text-white" /></div>
+                      <div><label className="text-xs font-bold text-slate-300">Landlord Name (Account Name)</label><input value={sForm.landlordName || ""} onChange={e => setSForm({ ...sForm, landlordName: e.target.value })} placeholder="Benedict Nyatangi" className="mt-1 w-full border border-slate-600 rounded-xl px-3 py-2.5 text-sm outline-none bg-slate-800 text-white" /></div>
                     </div>
                     <div className="grid grid-cols-2 gap-3">
                       <div><label className="text-xs font-bold text-slate-300">Management Fee %</label><input type="number" value={sForm.managementFeePercent ?? 10} onChange={e => setSForm({ ...sForm, managementFeePercent: Number(e.target.value) })} className="mt-1 w-full border border-slate-600 rounded-xl px-3 py-2.5 text-sm outline-none bg-slate-800 text-white" /></div>
@@ -3819,6 +3836,56 @@ export default function Home() {
         )}
       </div>
 
+      {/* Tenant Statement Modal — stamped, printable */}
+      {statementTenant && (() => {
+        const t = statementTenant;
+        const stmtRef = `ANR-TS-${t.plotName.replace(/[^A-Za-z0-9]+/g, "").slice(0, 6).toUpperCase()}-${t.houseNo}-${monthFilter.replace("-", "")}`;
+        const rows = payments.filter(p => p.tenantId === t.id).sort((a, b) => b.paymentDate.localeCompare(a.paymentDate));
+        const paidMonth = paidForTenant(t.id, monthFilter);
+        const dueMonth = tenantTotalDue(t, monthFilter, paidMonth);
+        const totalPaid = paidForTenantAll(t.id);
+        return (
+          <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4" onClick={() => setStatementTenant(null)}>
+            <div className="bg-white rounded-2xl max-w-2xl w-full max-h-[92vh] overflow-y-auto shadow-2xl" onClick={e => e.stopPropagation()}>
+              <div id="statement-print" className="p-6">
+                <div className="flex items-center gap-3 border-b-2 border-[#0F3D2E] pb-3">
+                  <img src={logoSrc} alt="Logo" className="w-14 h-14 rounded-xl object-cover bg-black" />
+                  <div className="flex-1"><div className="font-extrabold text-[#0F3D2E]">{settings.agencyName}</div><div className="text-[11px] text-slate-500">{settings.location} • {settings.managerName} • {settings.phone}</div></div>
+                  <div className="text-right text-[11px]"><div className="font-extrabold text-slate-700">TENANT STATEMENT</div><div className="text-slate-500">{monthLabel(monthFilter)}</div></div>
+                </div>
+                <div className="grid sm:grid-cols-2 gap-2 text-xs mt-3">
+                  <div><span className="text-slate-500">Tenant:</span> <b>{t.fullName}</b></div>
+                  <div><span className="text-slate-500">National ID:</span> <b>{t.nationalId || "—"}</b></div>
+                  <div><span className="text-slate-500">Unit:</span> <b>{t.plotName} • House {t.houseNo} • {unitTypeOf(t)}</b></div>
+                  <div><span className="text-slate-500">Phone:</span> <b>{t.phone || "—"}</b></div>
+                  <div><span className="text-slate-500">Rent + bills due:</span> <b>{fmt(dueMonth)}</b></div>
+                  <div><span className="text-slate-500">Paid ({monthLabel(monthFilter)}):</span> <b>{fmt(paidMonth)}</b></div>
+                  <div><span className="text-slate-500">Balance:</span> <b className="text-red-700">{fmt(Math.max(0, dueMonth - paidMonth))}</b></div>
+                  <div><span className="text-slate-500">Total paid (all time):</span> <b className="text-emerald-700">{fmt(totalPaid)}</b></div>
+                  <div><span className="text-slate-500">Utilities:</span> <b>💧 {waterTypeOf(t)} • ⚡ {powerTypeOf(t)}</b></div>
+                  <div><span className="text-slate-500">Caretaker room:</span> <b>{hasCaretakerRoom(t) ? "Yes" : "No"}</b></div>
+                </div>
+                <table className="w-full text-xs mt-3">
+                  <thead><tr className="bg-slate-50 text-slate-500 uppercase text-[10px]"><th className="text-left px-2 py-1.5">Date</th><th className="text-left px-2 py-1.5">Receipt</th><th className="text-left px-2 py-1.5">Code</th><th className="text-center px-2 py-1.5">Month</th><th className="text-right px-2 py-1.5">Amount</th><th className="text-center px-2 py-1.5">Status</th></tr></thead>
+                  <tbody>
+                    {rows.map(p => <tr key={p.id} className="border-t border-slate-100"><td className="px-2 py-1.5">{p.paymentDate}</td><td className="px-2 py-1.5 font-mono">{p.receiptCode}</td><td className="px-2 py-1.5 font-mono">{p.txnCode || "—"}</td><td className="text-center px-2 py-1.5">{monthLabel(p.forMonth)}</td><td className="text-right px-2 py-1.5 font-bold">{fmt(p.amount)}</td><td className="text-center px-2 py-1.5"><span className={`text-[9px] font-extrabold px-1.5 py-0.5 rounded-full ${statusBadge(p.status).cls}`}>{statusBadge(p.status).label}</span></td></tr>)}
+                    {rows.length === 0 && <tr><td colSpan={6} className="text-center py-4 text-slate-400">No payments recorded</td></tr>}
+                  </tbody>
+                </table>
+                <div className="mt-3 flex flex-wrap items-end justify-between gap-3 border-t-2 border-[#0F3D2E] pt-3">
+                  <div className="text-[10px] text-slate-500">{settings.agencyName} • Tenant Statement • {monthLabel(monthFilter)}<br />This statement reflects records held by Ambua Nest Realty as at {todayISO()}.</div>
+                  <OfficialStamp kind="statement" refCode={stmtRef} place={`H${t.houseNo} • ${t.plotName}`} stampSrc={stampSrc} size="sm" />
+                </div>
+              </div>
+              <div className="no-print flex gap-2 p-4 border-t border-slate-100 bg-slate-50 rounded-b-2xl">
+                <button onClick={() => window.print()} className="flex-1 bg-[#0F3D2E] text-white font-bold py-2.5 rounded-xl text-sm">🖨 Print / Save as PDF</button>
+                <button onClick={() => setStatementTenant(null)} className="px-4 bg-white border border-slate-300 font-bold rounded-xl text-sm">Close</button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Receipt Modal */}
       {receipt && (
         <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4" onClick={() => setReceipt(null)}>
@@ -3868,12 +3935,13 @@ export default function Home() {
                 {isApproved(receipt) ? (
                   <div className="mt-4 flex items-center justify-between gap-3">
                     <div className="text-[11px] text-slate-500"><div className="font-bold text-emerald-700">✓ APPROVED</div><div>{receipt.approvedAt ? new Date(receipt.approvedAt).toLocaleDateString("en-KE", { day: "numeric", month: "short", year: "numeric" }) : receipt.paymentDate}</div><div>{settings.managerName}</div></div>
-                    <img src={stampSrc} alt="Official Stamp" className="w-28 h-28 object-contain rotate-[-10deg] opacity-90" />
+                    <OfficialStamp kind="approved" refCode={receipt.receiptCode} dateText={receipt.approvedAt ? new Date(receipt.approvedAt).toLocaleString("en-KE", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : receipt.paymentDate} place={`${receipt.plotName} • House ${receipt.houseNo}`} stampSrc={stampSrc} />
                   </div>
                 ) : (
                   <div className={`mt-4 border border-dashed rounded-xl p-3 text-center text-[11px] font-semibold ${receipt.status === "Not Approved" ? "bg-red-50 border-red-300 text-red-800" : "bg-amber-50 border-amber-300 text-amber-800"}`}>{receipt.status === "Not Approved" ? `This payment was NOT approved by Admin${receipt.reviewNote ? ` — ${receipt.reviewNote}` : ""}. No official stamp.` : "This receipt is provisional. The official stamp will appear once Admin approves the payment."}</div>
                 )}
-                <p className="text-center text-[11px] text-slate-400 mt-4">Thank you for your payment. • {settings.agencyName}</p>
+                <div className="mt-4 flex justify-center"><StampChip kind={isApproved(receipt) ? "approved" : "official"} refCode={receipt.receiptCode} dateText={receipt.paymentDate} /></div>
+                <p className="text-center text-[11px] text-slate-400 mt-2">Thank you for your payment. • {settings.agencyName} • {settings.location}</p>
               </div>
             </div>
             <div className="no-print flex flex-wrap gap-2 p-4 border-t border-slate-100 bg-slate-50 rounded-b-2xl">

@@ -6,6 +6,7 @@
 import React from "react";
 import { Document, Page, Text, View, Image, StyleSheet } from "@react-pdf/renderer";
 import { AGENCY_NAME, AGENCY_TAGLINE, AGREEMENT_TITLE, AGREEMENT_SUBTITLE, buildSections, dateParts, ksh, fmtDateTime, type AgreementLike } from "./agreement-text";
+import { PdfStamp, PdfStampFooter } from "./stamp-pdf";
 
 const GREEN = "#0F3D2E";
 const styles = StyleSheet.create({
@@ -125,6 +126,7 @@ export function AgreementPdf({ a, logoSrc, stampSrc, agentPhone, photos = [], ap
                   <Text style={styles.mono}>SHA-256 VERIFIED • Manifest {ap.manifestHash}</Text>
                 </View>
               ) : <Text style={styles.waitBox}>{list.length ? "Awaiting tenant condition approval — photos not yet locked" : `No ${label.toLowerCase()} photos recorded${st === "move_out" ? " (recorded when the tenant vacates)" : ""}.`}</Text>}
+              {ap?.approvedAt ? <View style={{ alignItems: "flex-end", marginBottom: 4 }} wrap={false}><PdfStamp kind="inspection" refCode={`ANR-INS-${st === "move_in" ? "IN" : "OUT"}-${a.refNo}`} dateText={ap.approvedAt} place={`H${a.houseNo} • ${a.plotName}`} stampSrc={stampSrc} width={130} /></View> : null}
               {list.length > 0 && (
                 <View style={styles.photoGrid}>
                   {list.map((p, i) => (
@@ -157,18 +159,24 @@ export function AgreementPdf({ a, logoSrc, stampSrc, agentPhone, photos = [], ap
             <Text style={styles.small}>Agent Signature</Text>
             <View style={styles.sigLine}>{a.agentSignature ? <Image src={a.agentSignature} style={styles.sigImg} /> : null}</View>
             {a.agentStampedAt ? (
-              <View style={styles.stampWrap}>
-                {stampSrc ? <Image src={stampSrc} style={styles.stamp} /> : null}
-                <Text style={styles.stampText}>{AGENCY_NAME} — APPROVED & STAMPED</Text>
-                <Text style={styles.small}>Stamp Date: {fmtDateTime(a.agentStampedAt)} • Ref: {a.refNo}</Text>
+              <View style={{ alignItems: "center", marginTop: 3 }} wrap={false}>
+                <PdfStamp kind="approved" refCode={a.refNo} dateText={a.agentStampedAt} place={`H${a.houseNo} • ${a.plotName}`} stampSrc={stampSrc} width={140} />
               </View>
-            ) : <Text style={styles.pending}>Awaiting Ambua Nest Realty official stamp • Ref: {a.refNo}</Text>}
+            ) : (
+              <View style={{ alignItems: "center", marginTop: 3 }} wrap={false}>
+                <PdfStamp kind="official" refCode={a.refNo} place={`H${a.houseNo} • ${a.plotName}`} stampSrc={stampSrc} width={140} />
+                <Text style={styles.pending}>Provisional — awaiting the official Ambua Nest Realty approval stamp</Text>
+              </View>
+            )}
           </View>
         </View>
         <Text style={styles.initials}>Tenant initials: ______   Landlord initials: ______</Text>
 
         <View style={styles.footer} fixed>
-          <Text>{AGENCY_NAME} • {AGREEMENT_TITLE} • Ref {a.refNo}</Text>
+          <View style={{ flexDirection: "column" }}>
+            <Text>{AGENCY_NAME} • {AGREEMENT_TITLE} • Ref {a.refNo}</Text>
+            <PdfStampFooter refCode={a.refNo} label={a.agentStampedAt ? "APPROVED & STAMPED" : "OFFICIAL DOCUMENT"} />
+          </View>
           <Text render={({ pageNumber, totalPages }) => `Page ${pageNumber} of ${totalPages}`} />
         </View>
       </Page>

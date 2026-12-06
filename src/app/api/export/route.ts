@@ -5,6 +5,16 @@ import { withApi, jsonError } from "@/lib/api-utils";
 
 export const dynamic = "force-dynamic";
 
+/** Official-stamp trailer appended to every export so the stamp travels with the file. */
+function stampTrailer(kind: string, refCode: string) {
+  const when = new Date().toISOString().slice(0, 16).replace("T", " ");
+  return [
+    "",
+    `"AMBUA NEST REALTY — Where every nest becomes a home — ${kind}"`,
+    `"OFFICIAL AGENCY STAMP — Ref ${refCode} — Generated ${when} • Eldoret, Kenya"`,
+    `"This report is certified by Ambua Nest Realty. Verify the reference with the agency."`,
+  ].join("\n");
+}
 function toCSV(headers: string[], rows: any[][]) {
   const esc = (v: any) => {
     const s = String(v ?? "");
@@ -24,7 +34,7 @@ export const GET = withApi(async (req: NextRequest) => {
     const csv = toCSV(
       ["Receipt Code", "Payment Date", "For Month", "Plot", "House No", "Tenant Name", "Phone", "Amount (KSh)", "Channel", "Transaction Code", "Notes"],
       rows.map(r => [r.receiptCode, r.paymentDate, r.forMonth, r.plotName, r.houseNo, r.tenantName, r.phone, r.amount, r.channel, r.txnCode, r.notes])
-    );
+    ) + stampTrailer("PAYMENTS LEDGER", `ANR-LGR-${date.replace(/-/g, "")}`);
     return new NextResponse(csv, {
       headers: { "Content-Type": "text/csv", "Content-Disposition": `attachment; filename="ambua-nest-payments-${date}.csv"` },
     });
@@ -35,7 +45,7 @@ export const GET = withApi(async (req: NextRequest) => {
     const csv = toCSV(
       ["Plot", "House No", "Unit Type", "Tenant Name", "Phone", "Monthly Rent (KSh)", "Rent Due Day", "Electricity Bill (KSh)", "Water Bill (KSh)", "Penalty (KSh)", "Total Monthly Due (KSh)", "Security Deposit (KSh)", "Move-In Date", "Status", "Caretaker Room", "Caretaker Name", "Caretaker Phone", "Water Type", "Water Meter No", "Power Type", "Power Meter No"],
       rows.map(r => [r.plotName, r.houseNo, r.unitType || "Bed Sitter", r.fullName, r.phone, r.monthlyRent, r.rentDueDay, r.electricityBill, r.waterBill, r.penaltyAmount, (r.monthlyRent || 0) + (r.electricityBill || 0) + (r.waterBill || 0), r.securityDeposit, r.moveInDate, r.status, r.caretakerRoom ? "Yes" : "No", r.caretakerName || "", r.caretakerPhone || "", r.waterType || "Postpaid", r.waterMeterNo || "", r.powerType || "Prepaid", r.powerMeterNo || ""])
-    );
+    ) + stampTrailer("TENANT REGISTER", `ANR-TEN-${date.replace(/-/g, "")}`);
     return new NextResponse(csv, {
       headers: { "Content-Type": "text/csv", "Content-Disposition": `attachment; filename="ambua-nest-tenants-${date}.csv"` },
     });
@@ -47,7 +57,7 @@ export const GET = withApi(async (req: NextRequest) => {
     const csv = toCSV(
       ["Transaction Code", "Sender / Tenant Name", "Phone Number", "House No", "Unit / Plot Name", "Amount (KSh)", "Payment Date", "For Month", "Channel", "Receipt Code"],
       withCodes.map(r => [r.txnCode, r.tenantName, r.phone, r.houseNo, r.plotName, r.amount, r.paymentDate, r.forMonth, r.channel, r.receiptCode])
-    );
+    ) + stampTrailer("TRANSACTION CODES REGISTER", `ANR-COD-${date.replace(/-/g, "")}`);
     return new NextResponse(csv, {
       headers: { "Content-Type": "text/csv", "Content-Disposition": `attachment; filename="ambua-nest-transaction-codes-${date}.csv"` },
     });
@@ -68,7 +78,7 @@ export const GET = withApi(async (req: NextRequest) => {
     const csv = toCSV(
       ["Plot", "Active Units", "Expected Monthly Rent", "Total Collected All Time", "Balance (Expected - Collected)"],
       Object.entries(byPlot).map(([plot, v]) => [plot, v.units, v.expected, v.collected, Math.max(0, v.expected - v.collected)])
-    );
+    ) + stampTrailer("PLOT SUMMARY", `ANR-PLT-${date.replace(/-/g, "")}`);
     return new NextResponse(csv, {
       headers: { "Content-Type": "text/csv", "Content-Disposition": `attachment; filename="ambua-nest-plot-summary-${date}.csv"` },
     });

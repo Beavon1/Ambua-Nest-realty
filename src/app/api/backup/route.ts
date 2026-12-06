@@ -50,7 +50,7 @@ export const POST = withApi(async (req: NextRequest) => {
   // Restore plots
   if (data.plots?.length) {
     for (const p of data.plots) {
-      await db.insert(plots).values({ id: p.id, name: p.name, location: p.location || "Eldoret", landlordBank: p.landlordBank || "Equity Bank", landlordPaybill: p.landlordPaybill || "247247", landlordAccount: p.landlordAccount || "407352", landlordName: p.landlordName || "Beavon Atambo", managementFeePercent: p.managementFeePercent ?? 10, caretakerPin: p.caretakerPin || "1234", caretakerRoom: !!p.caretakerRoom, caretakerName: p.caretakerName || "", caretakerPhone: p.caretakerPhone || "", caretakerRoomNotes: p.caretakerRoomNotes || "" }).onConflictDoNothing();
+      await db.insert(plots).values({ id: p.id, name: p.name, location: p.location || "Eldoret", landlordBank: p.landlordBank || "Equity Bank", landlordPaybill: p.landlordPaybill || "247247", landlordAccount: p.landlordAccount || "407352", landlordName: p.landlordName || "Benedict Nyatangi", managementFeePercent: p.managementFeePercent ?? 10, caretakerPin: p.caretakerPin || "1234", caretakerRoom: !!p.caretakerRoom, caretakerName: p.caretakerName || "", caretakerPhone: p.caretakerPhone || "", caretakerRoomNotes: p.caretakerRoomNotes || "" }).onConflictDoNothing();
     }
   }
   // Restore tenants
@@ -142,7 +142,7 @@ export const POST = withApi(async (req: NextRequest) => {
         landlordBank: data.settings.landlordBank || "Equity Bank",
         landlordPaybill: data.settings.landlordPaybill || "247247",
         landlordAccount: data.settings.landlordAccount || "407352",
-        landlordName: data.settings.landlordName || "Beavon Atambo",
+        landlordName: data.settings.landlordName || "Benedict Nyatangi",
         managementFeePercent: data.settings.managementFeePercent ?? 10,
         caretakerPin: data.settings.caretakerPin || "1234",
         adminPin: data.settings.adminPin || "1234",
@@ -151,7 +151,7 @@ export const POST = withApi(async (req: NextRequest) => {
         stampData: data.settings.stampData || "",
       }).where(eq(settings.id, 1));
     } else {
-      await db.insert(settings).values({ id: 1, agencyName: data.settings.agencyName, managerName: data.settings.managerName, phone: data.settings.phone, location: data.settings.location, messageTemplate: data.settings.messageTemplate || "", reminderTemplate: data.settings.reminderTemplate || "", paybillBank: data.settings.paybillBank || "HFCB", paybillNumber: data.settings.paybillNumber || "100400", paybillAccount: data.settings.paybillAccount || "Benom", paybillName: data.settings.paybillName || "Benom Enterprises", landlordBank: data.settings.landlordBank || "Equity Bank", landlordPaybill: data.settings.landlordPaybill || "247247", landlordAccount: data.settings.landlordAccount || "407352", landlordName: data.settings.landlordName || "Beavon Atambo", managementFeePercent: data.settings.managementFeePercent ?? 10, caretakerPin: data.settings.caretakerPin || "1234", adminPin: data.settings.adminPin || "1234", landlordPin: data.settings.landlordPin || "1234", logoData: data.settings.logoData || "", stampData: data.settings.stampData || "" });
+      await db.insert(settings).values({ id: 1, agencyName: data.settings.agencyName, managerName: data.settings.managerName, phone: data.settings.phone, location: data.settings.location, messageTemplate: data.settings.messageTemplate || "", reminderTemplate: data.settings.reminderTemplate || "", paybillBank: data.settings.paybillBank || "HFCB", paybillNumber: data.settings.paybillNumber || "100400", paybillAccount: data.settings.paybillAccount || "Benom", paybillName: data.settings.paybillName || "Benom Enterprises", landlordBank: data.settings.landlordBank || "Equity Bank", landlordPaybill: data.settings.landlordPaybill || "247247", landlordAccount: data.settings.landlordAccount || "407352", landlordName: data.settings.landlordName || "Benedict Nyatangi", managementFeePercent: data.settings.managementFeePercent ?? 10, caretakerPin: data.settings.caretakerPin || "1234", adminPin: data.settings.adminPin || "1234", landlordPin: data.settings.landlordPin || "1234", logoData: data.settings.logoData || "", stampData: data.settings.stampData || "" });
     }
   }
   return NextResponse.json({ ok: true, restored: { plots: data.plots?.length || 0, tenants: data.tenants?.length || 0, payments: data.payments?.length || 0, vacantUnits: data.vacantUnits?.length || 0 } });
