@@ -5,6 +5,7 @@ import { PhotoCard, ApprovalBadge, STAGE_LABEL, type ConditionPhoto, type Approv
 export type DocAgreement = AgreementLike & {
   tenantSignature?: string | null; caretakerSignature?: string | null; landlordSignature?: string | null; agentSignature?: string | null;
   caretakerNotPresent?: boolean | null; tenantSignMode?: string | null; landlordSignMode?: string | null; offlineScanData?: string | null; offlineScanName?: string | null;
+  caretakerApprovedAt?: string | null; landlordApprovedAt?: string | null; tenantSignedVia?: string | null;
 };
 
 const Line = ({ k, v }: { k: string; v?: string | null }) => (
@@ -20,7 +21,7 @@ function SigBlock({ title, name, lines, signature, signedAt, mode, pendingText, 
       <div className="text-[11px] text-slate-500 mt-1">Signature</div>
       <div className="h-14 border-b border-slate-400 flex items-end">{signature ? <img src={signature} alt="signature" className="h-12 object-contain" /> : null}</div>
       <Line k="Date" v={signedAt ? fmtDateTime(signedAt) : "____ / ____ / 20____"} />
-      {signature ? <div className="text-[10px] text-emerald-700 font-bold mt-1">✓ Signed {mode === "offline" ? "offline (pen) — scan on file" : "online"}</div> : <div className="text-[10px] text-amber-700 font-bold mt-1">{pendingText}</div>}
+      {signature ? <div className="text-[10px] text-emerald-700 font-bold mt-1">✓ Signed {mode === "offline" ? "offline (pen) — scan on file" : mode || "online"}</div> : signedAt ? <div className="text-[10px] text-emerald-700 font-bold mt-1">✓ APPROVED — one tap</div> : <div className="text-[10px] text-amber-700 font-bold mt-1">{pendingText}</div>}
       {children}
     </div>
   );
@@ -74,8 +75,8 @@ export default function AgreementDocument({ a, logoSrc, stampSrc, agentPhone, ph
       <p className="text-xs text-slate-600 mt-1">IN WITNESS WHEREOF the parties have executed this Agreement on the dates indicated below. Signing order: Tenant → (Caretaker witness, if present) → Landlord → Agency stamp.</p>
       <div className="grid sm:grid-cols-2 gap-3 mt-3">
         <SigBlock title="1. Tenant Signature Block" name={a.tenantName} lines={[["National ID", a.tenantIdNo], ["Phone No.", a.tenantPhone]]} signature={a.tenantSignature} signedAt={a.tenantSignedAt} mode={a.tenantSignMode} pendingText="Awaiting tenant signature" />
-        <SigBlock title="2. Caretaker Witness Block (optional)" name={a.caretakerName} lines={[["Role", "Caretaker — witness"]]} signature={a.caretakerSignature} signedAt={a.caretakerSignedAt} pendingText={a.caretakerNotPresent ? "☑ Caretaker not present at signing" : "Optional — if available"} />
-        <SigBlock title="3. Landlord Signature Block" name={a.landlordName} lines={[["ID / Reg No.", a.landlordIdNo], ["Phone No.", a.landlordPhone]]} signature={a.landlordSignature} signedAt={a.landlordSignedAt} mode={a.landlordSignMode} pendingText="Awaiting landlord signature" />
+        <SigBlock title="2. Caretaker Witness Block (optional)" name={a.caretakerName} lines={[["Role", "Caretaker — witness"]]} signature={a.caretakerSignature} signedAt={a.caretakerApprovedAt || a.caretakerSignedAt} pendingText={a.caretakerNotPresent ? "☑ Caretaker not present at signing" : "Optional — if available"} />
+        <SigBlock title="3. Landlord Signature Block" name={a.landlordName} lines={[["ID / Reg No.", a.landlordIdNo], ["Phone No.", a.landlordPhone]]} signature={a.landlordSignature} signedAt={a.landlordApprovedAt || a.landlordSignedAt} mode={a.landlordSignMode} pendingText="Awaiting landlord approval" />
         <div className="border-2 border-[#0F3D2E] rounded-xl p-3 break-inside-avoid bg-white">
           <div className="text-[11px] font-extrabold uppercase tracking-wider text-[#0F3D2E] mb-1">4. Agency / Agent & Official Stamp</div>
           <Line k="Agency" v={AGENCY_NAME} /><Line k="Agent Name" v={a.agentName} />{agentPhone && <Line k="Phone" v={agentPhone} />}

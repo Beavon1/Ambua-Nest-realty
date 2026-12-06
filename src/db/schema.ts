@@ -164,18 +164,21 @@ export const agreements = pgTable("agreements", {
   tenantName: text("tenant_name").notNull().default(""),
   tenantIdNo: text("tenant_id_no").default(""),
   tenantPhone: text("tenant_phone").default(""),
-  // Block 1 — Tenant
+  // Block 1 — Tenant (drawn signature AND/OR National ID — either completes execution)
+  tenantSignedVia: text("tenant_signed_via").default(""), // signature | national_id | both
   tenantSignature: text("tenant_signature").default(""),
   tenantSignedAt: timestamp("tenant_signed_at", { withTimezone: true }),
   tenantSignMode: text("tenant_sign_mode").default(""),
   tenantIdVerified: boolean("tenant_id_verified").notNull().default(false),
   tenantToken: text("tenant_token").notNull().unique(),
-  // Block 2 — Caretaker witness (optional)
+  // Block 2 — Caretaker witness (optional) — one-tap confirmation, no drawing
   caretakerName: text("caretaker_name").default(""),
+  caretakerApprovedAt: timestamp("caretaker_approved_at", { withTimezone: true }),
   caretakerSignature: text("caretaker_signature").default(""),
   caretakerSignedAt: timestamp("caretaker_signed_at", { withTimezone: true }),
   caretakerNotPresent: boolean("caretaker_not_present").notNull().default(false),
-  // Block 3 — Landlord
+  // Block 3 — Landlord — one-tap approval (final execution after the Agent stamp)
+  landlordApprovedAt: timestamp("landlord_approved_at", { withTimezone: true }),
   landlordSignature: text("landlord_signature").default(""),
   landlordSignedAt: timestamp("landlord_signed_at", { withTimezone: true }),
   landlordSignMode: text("landlord_sign_mode").default(""),

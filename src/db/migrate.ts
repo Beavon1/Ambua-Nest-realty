@@ -196,6 +196,9 @@ export const SCHEMA_SQL: string[] = [
     "updated_at" timestamptz NOT NULL DEFAULT now()
   )`,
 
+  `ALTER TABLE "agreements" ADD COLUMN IF NOT EXISTS "tenant_signed_via" text DEFAULT ''`,
+  `ALTER TABLE "agreements" ADD COLUMN IF NOT EXISTS "caretaker_approved_at" timestamptz`,
+  `ALTER TABLE "agreements" ADD COLUMN IF NOT EXISTS "landlord_approved_at" timestamptz`,
   `ALTER TABLE "agreements" ADD COLUMN IF NOT EXISTS "move_in_approved_at" timestamptz`,
   `ALTER TABLE "agreements" ADD COLUMN IF NOT EXISTS "move_in_approved_name" text DEFAULT ''`,
   `ALTER TABLE "agreements" ADD COLUMN IF NOT EXISTS "move_in_approved_id_no" text DEFAULT ''`,
@@ -265,7 +268,7 @@ export const REQUIRED_COLUMNS: Record<string, string[]> = {
   vacant_units: ["id", "plot_name", "house_no", "unit_type", "monthly_rent", "status", "notes", "caretaker_room", "caretaker_room_notes", "water_type", "water_meter_no", "power_type", "power_meter_no", "created_at", "updated_at"],
   payments: ["id", "tenant_id", "plot_name", "house_no", "tenant_name", "phone", "amount", "for_month", "channel", "txn_code", "receipt_code", "payment_date", "notes", "status", "approved_at", "review_note", "payer_phone", "paid_time", "mpesa_message", "submitted_by", "created_at"],
   notifications: ["id", "type", "title", "message", "recipient_role", "plot_name", "house_no", "tenant_name", "phone", "amount", "payment_id", "tenant_id", "status", "read_at", "created_at"],
-  agreements: ["id", "ref_no", "status", "tenant_id", "plot_name", "house_no", "unit_type", "agreement_date", "start_date", "monthly_rent", "deposit", "water_type", "power_type", "tenant_name", "tenant_token", "landlord_token", "move_in_approved_at", "move_out_approved_at", "move_in_manifest_hash", "move_out_manifest_hash", "created_at"],
+  agreements: ["id", "ref_no", "status", "tenant_id", "plot_name", "house_no", "unit_type", "agreement_date", "start_date", "monthly_rent", "deposit", "water_type", "power_type", "tenant_name", "tenant_token", "landlord_token", "tenant_signed_via", "caretaker_approved_at", "landlord_approved_at", "move_in_approved_at", "move_out_approved_at", "move_in_manifest_hash", "move_out_manifest_hash", "created_at"],
   agreement_photos: ["id", "agreement_id", "stage", "image_data", "sha256", "bytes", "uploader_role", "uploaded_at", "locked", "locked_at"],
   settings: ["id", "agency_name", "manager_name", "phone", "location", "message_template", "reminder_template", "paybill_bank", "paybill_number", "paybill_account", "paybill_name", "landlord_bank", "landlord_paybill", "landlord_account", "landlord_name", "management_fee_percent", "caretaker_pin", "admin_pin", "landlord_pin", "logo_data", "stamp_data", "updated_at"],
 };

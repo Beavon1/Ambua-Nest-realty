@@ -2,7 +2,7 @@ import { db } from "@/db";
 import { agreements, agreementPhotos, notifications } from "@/db/schema";
 import { and, asc, eq, or } from "drizzle-orm";
 import { NextRequest } from "next/server";
-import { createHash } from "crypto";
+import { lockStagePhotos } from "@/lib/photo-lock";
 import { withApi, jsonOk, jsonError, readJsonBody, roleOf } from "@/lib/api-utils";
 
 export const dynamic = "force-dynamic";
@@ -52,17 +52,16 @@ export const POST = withApi(async (req: NextRequest) => {
     if (!approvedName) return jsonError("Tenant name required", 400);
     mode = `recorded by ${role}`;
   }
-  const manifest = createHash("sha256").update(photos.map(p => p.sha256).sort().join("\n")).digest("hex");
-  const now = new Date();
-  await db.update(agreementPhotos).set({ locked: true, lockedAt: now }).where(and(eq(agreementPhotos.agreementId, a.id), eq(agreementPhotos.stage, stage)));
-  const patch: any = { updatedAt: now };
-  patch[`${key}ApprovedAt`] = now; patch[`${key}ApprovedName`] = approvedName; patch[`${key}ApprovedIdNo`] = approvedIdNo; patch[`${key}ApprovalMode`] = mode; patch[`${key}ManifestHash`] = manifest;
-  const [row] = await db.update(agreements).set(patch).where(eq(agreements.id, a.id)).returning();
+  const locked = await lockStagePhotos(a, stage, { approvedName, approvedIdNo, mode });
+  if (!locked) return jsonError("This stage is already approved and locked.", 409);
+  const manifest = locked.manifestHash;
+  const photosCount = locked.locked;
+  const row = (await db.select().from(agreements).where(eq(agreements.id, a.id)))[0] as any;
   const label = stage === "move_in" ? "Move-In" : "Move-Out";
   try {
-    await db.insert(notifications).values({ type: "photos_approved", title: `🔒 ${label} photos approved & locked — ${a.refNo}`, message: `${approvedName} approved ${photos.length} ${label.toLowerCase()} condition photo(s) for House ${a.houseNo}, ${a.plotName} (${mode}). Manifest SHA-256 ${manifest.slice(0, 16)}…. Photos are now permanently locked for all roles.`, recipientRole: "admin", plotName: a.plotName, houseNo: a.houseNo, tenantName: a.tenantName, phone: a.tenantPhone || "", tenantId: a.tenantId, status: "unread" });
+    await db.insert(notifications).values({ type: "photos_approved", title: `🔒 ${label} photos approved & locked — ${a.refNo}`, message: `${approvedName} approved ${photosCount} ${label.toLowerCase()} condition photo(s) for House ${a.houseNo}, ${a.plotName} (${mode}). Manifest SHA-256 ${manifest.slice(0, 16)}…. Photos are now permanently locked for all roles.`, recipientRole: "admin", plotName: a.plotName, houseNo: a.houseNo, tenantName: a.tenantName, phone: a.tenantPhone || "", tenantId: a.tenantId, status: "unread" });
     await db.insert(notifications).values({ type: "photos_approved", title: `🔒 ${label} photos locked — H${a.houseNo}`, message: `Tenant approved the ${label.toLowerCase()} condition photos for House ${a.houseNo}. No more changes are possible.`, recipientRole: "caretaker", plotName: a.plotName, houseNo: a.houseNo, tenantName: a.tenantName, phone: a.tenantPhone || "", tenantId: a.tenantId, status: "unread" });
   } catch {}
   const { tenantToken, landlordToken, ...safe } = row as any;
-  return jsonOk({ ...(viaToken ? safe : row), lockedPhotos: photos.length, manifestHash: manifest });
+  return jsonOk({ ...(viaToken ? safe : row), lockedPhotos: photosCount, manifestHash: manifest });
 });

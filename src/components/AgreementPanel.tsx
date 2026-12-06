@@ -8,9 +8,16 @@ import ConditionPhotos, { type ConditionPhoto, type Approvals } from "./Conditio
 
 type Role = "admin" | "caretaker" | "landlord";
 type TenantLite = { id: string; fullName: string; phone: string; plotName: string; houseNo: string; status: string; unitType?: string; nationalId?: string; monthlyRent: number; securityDeposit: number; waterType?: string; powerType?: string };
-export type AgreementRow = DocAgreement & { id: string; tenantId: string | null; createdAt: string; offlineScanUploadedAt?: string | null; tenantToken?: string; landlordToken?: string; hasTenantSignature?: boolean; hasLandlordSignature?: boolean; hasCaretakerSignature?: boolean; hasAgentSignature?: boolean; hasOfflineScan?: boolean; agentStampedAt?: any; tenantIdVerified?: boolean };
+export type AgreementRow = DocAgreement & { id: string; tenantId: string | null; createdAt: string; offlineScanUploadedAt?: string | null; caretakerApprovedAt?: string | null; landlordApprovedAt?: string | null; tenantSignedVia?: string | null; tenantToken?: string; landlordToken?: string; hasTenantSignature?: boolean; hasLandlordSignature?: boolean; hasCaretakerSignature?: boolean; hasAgentSignature?: boolean; hasOfflineScan?: boolean; agentStampedAt?: any; tenantIdVerified?: boolean };
 
-const STATUS_CLS: Record<string, string> = { "Awaiting Tenant": "bg-amber-100 text-amber-800", "Awaiting Landlord": "bg-sky-100 text-sky-800", "Awaiting Agent Stamp": "bg-violet-100 text-violet-800", Completed: "bg-emerald-100 text-emerald-800", Voided: "bg-red-100 text-red-700", Draft: "bg-slate-100 text-slate-700" };
+const STATUS_CLS: Record<string, string> = {
+  "Awaiting Tenant": "bg-amber-100 text-amber-800",
+  "Signed by Tenant — Awaiting Agent Stamp & Caretaker Witness": "bg-sky-100 text-sky-800",
+  "Stamped by Agent — Awaiting Landlord Approval": "bg-violet-100 text-violet-800",
+  "Fully Approved & Executed": "bg-emerald-100 text-emerald-800",
+  Completed: "bg-emerald-100 text-emerald-800", Voided: "bg-red-100 text-red-700", Draft: "bg-slate-100 text-slate-700",
+};
+const statusText = (st: string) => st === "Fully Approved & Executed" || st === "Completed" ? "Fully Approved" : st === "Stamped by Agent — Awaiting Landlord Approval" ? "Awaiting Landlord" : st === "Signed by Tenant — Awaiting Agent Stamp & Caretaker Witness" ? "Awaiting Agent Stamp" : st;
 
 export default function AgreementPanel({ role, plotScope, tenants, settings, logoSrc, stampSrc, showToast, waLink, gatewayConfigured, sendViaGateway }: {
   role: Role; plotScope: string | null; tenants: TenantLite[]; settings: { agencyName: string; managerName: string; phone: string };
@@ -30,6 +37,8 @@ export default function AgreementPanel({ role, plotScope, tenants, settings, log
   const [caretakerName, setCaretakerName] = useState("");
   const [edit, setEdit] = useState<any>({});
   const [scanParties, setScanParties] = useState<string[]>(["tenant", "landlord"]);
+  const [busy2, setBusy2] = useState(false);
+  const [officeId, setOfficeId] = useState("");
   const [filter, setFilter] = useState("all");
   const scanRef = useRef<HTMLInputElement>(null);
 
@@ -53,7 +62,7 @@ export default function AgreementPanel({ role, plotScope, tenants, settings, log
   const refreshOpen = async (row?: AgreementRow) => { if (row) { setOpen(row); setEdit({ ...row }); } await load(); };
 
   const eligibleTenants = useMemo(() => tenants.filter(t => (!plotScope || t.plotName === plotScope) && (t.status === "Active" || t.status === "Notice Given")).sort((a, b) => a.plotName.localeCompare(b.plotName) || a.houseNo.localeCompare(b.houseNo, undefined, { numeric: true })), [tenants, plotScope]);
-  const visible = useMemo(() => list.filter(a => filter === "all" ? true : filter === "pending" ? (a.status !== "Completed" && a.status !== "Voided") : a.status === filter), [list, filter]);
+  const visible = useMemo(() => list.filter(a => filter === "all" ? true : filter === "pending" ? (a.status !== "Fully Approved & Executed" && a.status !== "Completed" && a.status !== "Voided") : a.status === filter), [list, filter]);
 
   async function createAgreement() {
     if (!createTenantId) { showToast("Select a tenant to draft the agreement for"); return; }
@@ -82,6 +91,24 @@ export default function AgreementPanel({ role, plotScope, tenants, settings, log
     };
     reader.readAsDataURL(f);
   }
+  /** One-tap approvals: caretaker witness, agent stamp, landlord approval, or in-office tenant execution. */
+  async function oneTap(party: "tenant" | "caretaker" | "agent" | "landlord", extra: any = {}) {
+    if (!open) return;
+    setBusy2(true);
+    const r = await apiPost<AgreementRow>("/api/agreements/sign", { id: open.id, party, ...extra });
+    setBusy2(false);
+    if (r.ok && r.data) {
+      setSig(""); setOfficeId("");
+      const msg = party === "agent" ? "🔏 Stamped — agreement routed to the Landlord for approval"
+        : party === "landlord" ? "✅ Landlord approved — Fully Approved & Executed"
+        : party === "caretaker" ? (extra.notPresent ? "Recorded: Caretaker not present" : "✓ Caretaker witness APPROVED")
+        : "✓ Tenant execution recorded";
+      showToast(msg); refreshOpen(r.data); await loadPhotos(open!.id);
+    } else showToast(`❌ ${r.error}`);
+  }
+  const agreementLink = (a: AgreementRow) => `${window.location.origin}/agreement?agreement=${encodeURIComponent(a.refNo)}`;
+  const agreementMessage = (a: AgreementRow) => `Hello ${a.tenantName}, your Residential Tenancy Agreement ${a.refNo} for House ${a.houseNo}, ${a.plotName} is ready.\n\nOpen this link on your phone to review and execute it:\n${agreementLink(a)}\n\nYou can sign with a drawn signature and/or enter your National ID. The terms, rent, utilities and Move-In/Move-Out condition photos are all shown.\n\n— ${settings.agencyName} • ${settings.managerName} ${settings.phone}`;
+  const landlordRouteMessage = (a: AgreementRow) => `Hello ${a.landlordName || "Landlord"}, agreement ${a.refNo} for House ${a.houseNo}, ${a.plotName} (tenant ${a.tenantName}) has been officially STAMPED by ${settings.agencyName} and is awaiting your one-tap approval.\n\nOpen: ${agreementLink(a)}&party=landlord\n\n— ${settings.managerName} ${settings.phone}`;
   const signUrl = (a: AgreementRow, party: "tenant" | "landlord") => `${window.location.origin}/sign/${party === "tenant" ? a.tenantToken : a.landlordToken}`;
   const linkMessage = (a: AgreementRow, party: "tenant" | "landlord") => party === "tenant"
     ? `Hello ${a.tenantName}, your Residential Tenancy Agreement (${a.refNo}) for House ${a.houseNo}, ${a.plotName} is ready to sign.\n\n1) Open: ${signUrl(a, "tenant")}\n2) Enter your National ID to verify\n3) Tick "I agree" and sign on screen\n\nYou can also download the A4 PDF from the same page. — ${settings.agencyName} • ${settings.managerName} ${settings.phone}`
@@ -114,7 +141,7 @@ export default function AgreementPanel({ role, plotScope, tenants, settings, log
           )}
         </div>
         <div className="flex gap-1.5 mt-3 flex-wrap">
-          {[["all", "All"], ["pending", "In progress"], ["Awaiting Tenant", "Awaiting Tenant"], ["Awaiting Landlord", "Awaiting Landlord"], ["Awaiting Agent Stamp", "Awaiting Stamp"], ["Completed", "Completed"]].map(([v, l]) => <button key={v} onClick={() => setFilter(v)} className={`text-[11px] font-bold px-2.5 py-1 rounded-full border ${filter === v ? "bg-[#0F3D2E] text-white border-[#0F3D2E]" : "bg-white text-slate-600 border-slate-200"}`}>{l} ({v === "all" ? list.length : v === "pending" ? list.filter(a => a.status !== "Completed" && a.status !== "Voided").length : list.filter(a => a.status === v).length})</button>)}
+          {[["all", "All"], ["pending", "In progress"], ["Awaiting Tenant", "Awaiting Tenant"], ["Signed by Tenant — Awaiting Agent Stamp & Caretaker Witness", "Awaiting Stamp"], ["Stamped by Agent — Awaiting Landlord Approval", "Awaiting Landlord"], ["Fully Approved & Executed", "Fully Approved"]].map(([v, l]) => <button key={v} onClick={() => setFilter(v)} className={`text-[11px] font-bold px-2.5 py-1 rounded-full border ${filter === v ? "bg-[#0F3D2E] text-white border-[#0F3D2E]" : "bg-white text-slate-600 border-slate-200"}`}>{l} ({v === "all" ? list.length : v === "pending" ? list.filter(a => a.status !== "Completed" && a.status !== "Voided").length : list.filter(a => a.status === v).length})</button>)}
           <button onClick={load} className="ml-auto text-[11px] font-bold bg-slate-100 px-2.5 py-1 rounded-lg">↻ Refresh</button>
         </div>
       </div>
@@ -132,7 +159,7 @@ export default function AgreementPanel({ role, plotScope, tenants, settings, log
                 <td className="px-3 py-3 text-center text-xs whitespace-nowrap">
                   <span title="Tenant" className={a.hasTenantSignature || a.tenantSignature ? "text-emerald-600" : "text-slate-300"}>👤✓</span> <span title="Caretaker" className={a.hasCaretakerSignature || a.caretakerSignature ? "text-emerald-600" : a.caretakerNotPresent ? "text-slate-400 line-through" : "text-slate-300"}>🧑‍🔧✓</span> <span title="Landlord" className={a.hasLandlordSignature || a.landlordSignature ? "text-emerald-600" : "text-slate-300"}>🏠✓</span> <span title="Stamp" className={a.agentStampedAt ? "text-emerald-600" : "text-slate-300"}>🔏✓</span>{(a.hasOfflineScan || a.offlineScanData) && <span className="ml-1" title="Signed scan uploaded">📎</span>}
                 </td>
-                <td className="px-3 py-3 text-center"><span className={`text-[10px] font-extrabold px-2 py-1 rounded-full ${STATUS_CLS[a.status] || "bg-slate-100"}`}>{a.status}</span></td>
+                <td className="px-3 py-3 text-center"><span className={`text-[10px] font-extrabold px-2 py-1 rounded-full ${STATUS_CLS[a.status] || "bg-slate-100"}`} title={a.status}>{statusText(a.status)}</span></td>
                 <td className="px-3 py-3 text-center whitespace-nowrap">
                   <button onClick={() => openFull(a.id)} className="text-xs font-bold bg-slate-900 text-white px-2.5 py-1.5 rounded-lg mr-1">Open</button>
                   <a href={pdfUrl(a)} className="text-xs font-bold bg-emerald-600 text-white px-2.5 py-1.5 rounded-lg mr-1">⬇ PDF</a>
@@ -151,14 +178,14 @@ export default function AgreementPanel({ role, plotScope, tenants, settings, log
           <div className="bg-slate-50 rounded-2xl w-full max-w-5xl shadow-2xl my-2" onClick={e => e.stopPropagation()}>
             <div className="p-4 border-b border-slate-200 bg-white rounded-t-2xl flex flex-col lg:flex-row lg:items-center justify-between gap-3 no-print">
               <div>
-                <div className="font-extrabold text-slate-900">{open.refNo} <span className={`ml-2 text-[10px] font-extrabold px-2 py-1 rounded-full ${STATUS_CLS[open.status] || "bg-slate-100"}`}>{open.status}</span></div>
+                <div className="font-extrabold text-slate-900">{open.refNo} <span className={`ml-2 text-[10px] font-extrabold px-2 py-1 rounded-full ${STATUS_CLS[open.status] || "bg-slate-100"}`} title={open.status}>{statusText(open.status)}</span></div>
                 <div className="text-xs text-slate-500">{open.tenantName} • House {open.houseNo} • {open.plotName} • {open.unitType}</div>
               </div>
               <div className="flex gap-1.5 flex-wrap">
                 <button onClick={() => setTab("document")} className={`text-xs font-bold px-3 py-2 rounded-lg ${tab === "document" ? "bg-[#0F3D2E] text-white" : "bg-slate-100"}`}>📄 Document</button>
                 {role !== "landlord" || !open.landlordSignature ? <button onClick={() => setTab("sign")} className={`text-xs font-bold px-3 py-2 rounded-lg ${tab === "sign" ? "bg-[#0F3D2E] text-white" : "bg-slate-100"}`}>✍️ Sign / Send</button> : null}
                 <button onClick={() => setTab("photos")} className={`text-xs font-bold px-3 py-2 rounded-lg ${tab === "photos" ? "bg-[#0F3D2E] text-white" : "bg-slate-100"}`}>📷 Condition Photos{docPhotos.length ? ` (${docPhotos.length})` : ""}</button>
-                {canEdit && open.status !== "Completed" && <button onClick={() => setTab("edit")} className={`text-xs font-bold px-3 py-2 rounded-lg ${tab === "edit" ? "bg-[#0F3D2E] text-white" : "bg-slate-100"}`}>✏️ Details</button>}
+                {canEdit && open.status !== "Fully Approved & Executed" && open.status !== "Completed" && <button onClick={() => setTab("edit")} className={`text-xs font-bold px-3 py-2 rounded-lg ${tab === "edit" ? "bg-[#0F3D2E] text-white" : "bg-slate-100"}`}>✏️ Details</button>}
                 <a href={pdfUrl(open)} className="text-xs font-bold bg-emerald-600 text-white px-3 py-2 rounded-lg">⬇ Download PDF (A4)</a>
                 <button onClick={printDoc} className="text-xs font-bold bg-slate-900 text-white px-3 py-2 rounded-lg">🖨 Print Hard Copy</button>
                 <button onClick={() => setOpen(null)} className="w-8 h-8 rounded-full bg-slate-100 font-bold">×</button>
@@ -206,8 +233,20 @@ export default function AgreementPanel({ role, plotScope, tenants, settings, log
                   {/* Online links */}
                   {role !== "landlord" && (
                     <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
-                      <h4 className="font-extrabold">🔗 Online signing links</h4>
-                      <p className="text-xs text-slate-500">Each party gets a unique link. They verify their National ID, tick "I agree" and sign on screen. Send via WhatsApp.</p>
+                      <h4 className="font-extrabold">🔗 Standalone agreement link</h4>
+                      <p className="text-xs text-slate-500">One link for this agreement — opens the signing screen with no account or password. Works on the tenant's phone or yours.</p>
+                      <div className="bg-[#0F3D2E] text-white rounded-xl p-3">
+                        <div className="text-[11px] font-mono break-all text-emerald-200">{agreementLink(open)}</div>
+                        <div className="flex gap-1.5 flex-wrap mt-2">
+                          <button onClick={() => copy(agreementLink(open), "Agreement link copied")} className="text-[11px] font-bold bg-white text-[#0F3D2E] px-2.5 py-1.5 rounded-lg">📋 Copy Agreement Link</button>
+                          {open.tenantPhone && <a href={waLink(open.tenantPhone, agreementMessage(open))} target="_blank" rel="noreferrer" className="text-[11px] font-bold bg-green-500 text-white px-2.5 py-1.5 rounded-lg">💬 Send Agreement Link via WhatsApp</a>}
+                          {gatewayConfigured && open.tenantPhone && sendViaGateway && <button onClick={() => sendViaGateway(open.tenantPhone!, agreementMessage(open), "rent_management", open.tenantName, open.plotName)} className="text-[11px] font-bold bg-amber-500 text-[#0F3D2E] px-2.5 py-1.5 rounded-lg">📡 Auto-send via WhatsApp API</button>}
+                          <a href={agreementLink(open)} target="_blank" rel="noreferrer" className="text-[11px] font-extrabold bg-amber-400 text-[#0F3D2E] px-2.5 py-1.5 rounded-lg">📱 Open Signing Mode on This Phone</a>
+                        </div>
+                        <div className="text-[10px] text-emerald-300/90 mt-1">Hand your phone to the tenant in person — they sign and submit straight back to the dashboard.</div>
+                      </div>
+                      <h4 className="font-extrabold mt-3">Per-party links</h4>
+                      <p className="text-xs text-slate-500">Tenant executes first; the Landlord link becomes active after Ambua Nest Realty stamps &amp; routes the agreement.</p>
                       {(["tenant", "landlord"] as const).map(party => {
                         const phone = party === "tenant" ? open.tenantPhone : open.landlordPhone;
                         const done = party === "tenant" ? !!open.tenantSignature : !!open.landlordSignature;
@@ -247,44 +286,64 @@ export default function AgreementPanel({ role, plotScope, tenants, settings, log
                   {/* In-app signature blocks for this role */}
                   <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3 lg:col-span-2">
                     <h4 className="font-extrabold">✍️ Sign in this view</h4>
-                    {/* Caretaker witness */}
+                    {/* 2. Caretaker witness — ONE TAP */}
                     {(role === "caretaker" || role === "admin") && (
                       <div className="border border-slate-200 rounded-xl p-3">
-                        <div className="flex justify-between items-center flex-wrap gap-2"><div className="font-bold text-sm">2. Caretaker Witness Block (optional)</div>{open.caretakerSignature ? <span className="text-[10px] font-extrabold bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full">✓ witnessed {fmtDateTime(open.caretakerSignedAt)}</span> : open.caretakerNotPresent ? <span className="text-[10px] font-extrabold bg-slate-100 text-slate-600 px-2 py-0.5 rounded-full">Caretaker not present</span> : null}</div>
-                        <label className="flex items-center gap-2 mt-2 text-xs font-bold"><input type="checkbox" checked={caretakerNotPresent} onChange={e => setCaretakerNotPresent(e.target.checked)} className="accent-amber-600 w-4 h-4" /> Caretaker Not Present at Signing (signing continues without a witness)</label>
-                        {!caretakerNotPresent && <>
-                          <input value={caretakerName} onChange={e => setCaretakerName(e.target.value)} placeholder="Caretaker name" className="mt-2 w-full border border-slate-300 rounded-xl px-3 py-2 text-sm" />
-                          <div className="mt-2"><SignaturePad value="" onChange={setSig} height={130} label="Caretaker signature" /></div>
-                        </>}
-                        <button onClick={() => caretakerNotPresent ? sign("caretaker", { notPresent: true, caretakerName }) : sign("caretaker", { caretakerName })} className="mt-2 bg-sky-600 text-white font-bold px-4 py-2 rounded-lg text-sm">{caretakerNotPresent ? "Record: not present" : "Save caretaker signature"}</button>
+                        <div className="flex justify-between items-center flex-wrap gap-2">
+                          <div className="font-bold text-sm">2. Caretaker Witness {open.caretakerNotPresent && <span className="text-[10px] font-extrabold bg-slate-200 text-slate-700 px-2 py-0.5 rounded-full ml-1">CARETAKER NOT PRESENT</span>}</div>
+                          {open.caretakerApprovedAt || open.caretakerSignature ? <span className="text-[10px] font-extrabold bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full">✓ APPROVED {fmtDateTime(open.caretakerApprovedAt || open.caretakerSignedAt)}</span> : null}
+                        </div>
+                        <input value={caretakerName} onChange={e => setCaretakerName(e.target.value)} placeholder="Caretaker name" className="mt-2 w-full border border-slate-300 rounded-xl px-3 py-2 text-sm" />
+                        <div className="flex flex-wrap gap-2 mt-2">
+                          <button disabled={busy2} onClick={() => oneTap("caretaker", { approved: true, caretakerName })} className="bg-emerald-600 text-white font-extrabold px-4 py-2.5 rounded-xl text-sm disabled:opacity-50">✓ APPROVE — Confirm Witness</button>
+                          <button onClick={() => oneTap("caretaker", { notPresent: true, caretakerName })} className="bg-slate-100 text-slate-700 font-bold px-3 py-2.5 rounded-xl text-sm">Caretaker Not Present</button>
+                        </div>
+                        <p className="text-[11px] text-slate-500 mt-1">One tap records "APPROVED" with the caretaker's name and date/time — no drawing needed.</p>
                       </div>
                     )}
-                    {/* Landlord in-app */}
-                    {(role === "landlord" || role === "admin") && !open.landlordSignature && (
-                      <div className="border border-slate-200 rounded-xl p-3">
-                        <div className="font-bold text-sm">3. Landlord Signature Block — {open.landlordName || "Landlord"}</div>
-                        {!open.tenantSignature && !open.offlineScanData && <div className="text-[11px] text-amber-700 mt-1">Sequential signing: the tenant signs first.{role === "admin" ? " (Admin may still record an offline landlord signature.)" : ""}</div>}
-                        <label className="flex items-center gap-2 mt-2 text-xs"><input type="checkbox" checked={agree} onChange={e => setAgree(e.target.checked)} className="accent-emerald-600 w-4 h-4" /> I, the Landlord, have read and agree to this Residential Tenancy Agreement.</label>
-                        <div className="mt-2"><SignaturePad value="" onChange={setSig} height={140} label="Landlord signature" /></div>
-                        <button disabled={!agree || !sig} onClick={() => sign("landlord", { mode: "online" })} className="mt-2 bg-[#0F3D2E] text-white font-bold px-4 py-2 rounded-lg text-sm disabled:opacity-50">Sign as Landlord</button>
-                      </div>
-                    )}
-                    {/* Admin: record tenant offline signature + agent stamp */}
-                    {role === "admin" && !open.tenantSignature && (
-                      <div className="border border-slate-200 rounded-xl p-3">
-                        <div className="font-bold text-sm">1. Tenant Signature Block — record an in-office / pen signature</div>
-                        <div className="mt-2"><SignaturePad value="" onChange={setSig} height={130} label="Tenant signs here (in office)" /></div>
-                        <button disabled={!sig} onClick={() => sign("tenant", { mode: "offline" })} className="mt-2 bg-amber-500 text-[#0F3D2E] font-bold px-4 py-2 rounded-lg text-sm disabled:opacity-50">Save tenant signature</button>
-                      </div>
-                    )}
+
+                    {/* 4. Agent — one tap stamp, routes to Landlord */}
                     {role === "admin" && (
-                      <div className="border-2 border-emerald-300 rounded-xl p-3 bg-emerald-50/40">
-                        <div className="font-bold text-sm">4. Agency / Agent & Official Stamp — {settings.agencyName}</div>
-                        {open.agentStampedAt ? <div className="text-xs text-emerald-700 font-bold mt-1">✅ Stamped {fmtDateTime(open.agentStampedAt)} by {open.agentName}</div> : <>
-                          <div className="text-[11px] text-slate-600 mt-1">Requires tenant + landlord signatures (or an uploaded signed scan). Applies "AMBUA NEST REALTY — APPROVED & STAMPED" with date and Ref {open.refNo}.</div>
-                          <div className="mt-2"><SignaturePad value="" onChange={setSig} height={120} label={`Agent signature — ${open.agentName || settings.managerName}`} /></div>
-                          <button onClick={() => sign("agent", { agentName: open.agentName || settings.managerName })} className="mt-2 bg-emerald-600 text-white font-extrabold px-4 py-2.5 rounded-lg text-sm">🔏 Apply Official Stamp & Complete</button>
-                        </>}
+                      <div className="border-2 border-emerald-300 rounded-xl p-3 bg-emerald-50/50">
+                        <div className="flex justify-between items-center flex-wrap gap-2">
+                          <div className="font-bold text-sm">4. Agency / Agent &amp; Official Stamp — {settings.agencyName}</div>
+                          {open.agentStampedAt ? <span className="text-[10px] font-extrabold bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full">✓ STAMPED {fmtDateTime(open.agentStampedAt)}</span> : <span className="text-[10px] font-extrabold bg-amber-100 text-amber-800 px-2 py-0.5 rounded-full">awaiting stamp</span>}
+                        </div>
+                        {!open.agentStampedAt ? (
+                          <button disabled={busy2} onClick={() => oneTap("agent", { approved: true, agentName: open.agentName || settings.managerName })} className="mt-2 w-full bg-[#0F3D2E] text-white font-extrabold py-3 rounded-xl text-sm disabled:opacity-50">🔏 Approve &amp; Apply Official Stamp — Route to Landlord</button>
+                        ) : (
+                          <div className="flex flex-wrap gap-2 mt-2 items-center">
+                            <span className="text-[11px] font-bold bg-white border border-emerald-300 text-emerald-800 px-2 py-1.5 rounded-lg">🔏 AMBUA NEST REALTY — APPROVED &amp; STAMPED • {open.agentName} • {open.refNo}</span>
+                            {!open.landlordApprovedAt && open.landlordPhone && <a href={waLink(open.landlordPhone, landlordRouteMessage(open))} target="_blank" rel="noreferrer" className="text-[11px] font-bold px-2.5 py-1.5 rounded-lg text-white bg-green-500">💬 Notify Landlord via WhatsApp</a>}
+                          </div>
+                        )}
+                        <p className="text-[11px] text-slate-500 mt-1">Requires tenant execution. Stamping automatically routes the agreement to the Landlord's dashboard for one-tap approval.</p>
+                      </div>
+                    )}
+
+                    {/* 3. Landlord — one tap approval */}
+                    {(role === "landlord" || role === "admin") && (
+                      <div className="border border-slate-200 rounded-xl p-3">
+                        <div className="flex justify-between items-center flex-wrap gap-2">
+                          <div className="font-bold text-sm">3. Landlord Approval — {open.landlordName || "Landlord"}</div>
+                          {open.landlordApprovedAt || open.landlordSignature ? <span className="text-[10px] font-extrabold bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full">✓ APPROVED {fmtDateTime(open.landlordApprovedAt || open.landlordSignedAt)}</span> : <span className="text-[10px] font-extrabold bg-slate-100 text-slate-600 px-2 py-0.5 rounded-full">awaiting landlord</span>}
+                        </div>
+                        {!(open.landlordApprovedAt || open.landlordSignature) && (
+                          open.agentStampedAt
+                            ? <button disabled={busy2} onClick={() => oneTap("landlord", { approved: true })} className="mt-2 bg-emerald-600 text-white font-extrabold px-4 py-3 rounded-xl text-sm w-full disabled:opacity-50">✓ Approve Agreement — {open.landlordName || "Landlord"}</button>
+                            : <p className="text-[11px] text-amber-700 mt-2 bg-amber-50 border border-amber-200 rounded-lg p-2">Awaiting Ambua Nest Realty's official stamp. The agreement is routed here automatically once stamped.</p>
+                        )}
+                      </div>
+                    )}
+
+                    {/* 1. Admin: record tenant execution in office (signature and/or ID) */}
+                    {role === "admin" && !open.tenantSignature && !open.tenantSignedAt && (
+                      <div className="border border-slate-200 rounded-xl p-3">
+                        <div className="font-bold text-sm">1. Tenant Execution — recorded in office</div>
+                        <p className="text-[11px] text-slate-500 mt-1">The tenant can execute on their own link, or here in person: drawn signature and/or National ID.</p>
+                        <input value={officeId} onChange={e => setOfficeId(e.target.value)} placeholder="National ID / Passport (optional if signing)" className="mt-2 w-full border border-slate-300 rounded-lg px-3 py-2 text-sm" />
+                        <div className="mt-2"><SignaturePad value="" onChange={setSig} height={130} label="Tenant signature (optional if ID entered)" /></div>
+                        <button disabled={busy2 || (!sig && officeId.replace(/\D/g, "").length < 5)} onClick={() => oneTap("tenant", { signature: sig || undefined, idNumber: officeId || undefined, agree: true })} className="mt-2 bg-amber-500 text-[#0F3D2E] font-extrabold px-4 py-2.5 rounded-lg text-sm disabled:opacity-50">Save tenant execution</button>
                       </div>
                     )}
                   </div>

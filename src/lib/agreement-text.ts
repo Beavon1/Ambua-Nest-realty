@@ -168,11 +168,39 @@ export function buildSections(a: AgreementLike): Section[] {
 
 export const SIGNING_ORDER = ["tenant", "landlord", "agent"] as const;
 
-/** Compute the workflow status from which signatures exist. */
-export function deriveStatus(a: { tenantSignature?: string | null; landlordSignature?: string | null; agentSignature?: string | null; agentStampedAt?: any; offlineScanData?: string | null; status?: string }) {
-  if (a.status === "Voided") return "Voided";
-  if (a.agentStampedAt) return "Completed";
-  if (a.landlordSignature) return "Awaiting Agent Stamp";
-  if (a.tenantSignature || a.offlineScanData) return "Awaiting Landlord";
-  return "Awaiting Tenant";
+/**
+ * Workflow (one-tap approvals, sequence enforced server-side):
+ *   Awaiting Tenant
+ *   → Signed by Tenant — Awaiting Agent Stamp & Caretaker Witness
+ *   → Stamped by Agent — Awaiting Landlord Approval
+ *   → Fully Approved & Executed
+ */
+export const STATUS_AWAITING_TENANT = "Awaiting Tenant";
+export const STATUS_TENANT_SIGNED = "Signed by Tenant — Awaiting Agent Stamp & Caretaker Witness";
+export const STATUS_AGENT_STAMPED = "Stamped by Agent — Awaiting Landlord Approval";
+export const STATUS_FULLY_APPROVED = "Fully Approved & Executed";
+export const STATUS_VOIDED = "Voided";
+
+/** Tenant executed = a drawn signature, a recorded National ID, or an uploaded pen-signed scan. */
+export const tenantHasExecuted = (a: any) => !!(a.tenantSignature || a.tenantSignedAt || a.tenantIdVerified || a.offlineScanData);
+/** Landlord approved = one-tap approval or a legacy drawn signature. */
+export const landlordHasApproved = (a: any) => !!(a.landlordApprovedAt || a.landlordSignedAt || a.landlordSignature);
+export const caretakerHasConfirmed = (a: any) => !!(a.caretakerApprovedAt || a.caretakerSignedAt || a.caretakerNotPresent);
+export const agentHasStamped = (a: any) => !!(a.agentStampedAt);
+
+export function deriveStatus(a: { tenantSignature?: string | null; tenantSignedAt?: any; tenantIdVerified?: boolean | null; offlineScanData?: string | null; landlordApprovedAt?: any; landlordSignedAt?: any; landlordSignature?: string | null; agentStampedAt?: any; status?: string }) {
+  if (a.status === STATUS_VOIDED) return STATUS_VOIDED;
+  if (a.agentStampedAt && landlordHasApproved(a)) return STATUS_FULLY_APPROVED;
+  if (a.agentStampedAt) return STATUS_AGENT_STAMPED;
+  if (tenantHasExecuted(a)) return STATUS_TENANT_SIGNED;
+  return STATUS_AWAITING_TENANT;
+}
+
+/** Short status for tables/pills. */
+export function statusShort(status: string) {
+  if (status === STATUS_FULLY_APPROVED) return "Fully Approved";
+  if (status === STATUS_AGENT_STAMPED) return "Awaiting Landlord";
+  if (status === STATUS_TENANT_SIGNED) return "Awaiting Stamp";
+  if (status === STATUS_AWAITING_TENANT) return "Awaiting Tenant";
+  return status;
 }

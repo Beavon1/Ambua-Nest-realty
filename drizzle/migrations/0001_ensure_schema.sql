@@ -177,6 +177,9 @@ CREATE TABLE IF NOT EXISTS "agreements" (
     "created_at" timestamptz NOT NULL DEFAULT now(),
     "updated_at" timestamptz NOT NULL DEFAULT now()
   );
+ALTER TABLE "agreements" ADD COLUMN IF NOT EXISTS "tenant_signed_via" text DEFAULT '';
+ALTER TABLE "agreements" ADD COLUMN IF NOT EXISTS "caretaker_approved_at" timestamptz;
+ALTER TABLE "agreements" ADD COLUMN IF NOT EXISTS "landlord_approved_at" timestamptz;
 ALTER TABLE "agreements" ADD COLUMN IF NOT EXISTS "move_in_approved_at" timestamptz;
 ALTER TABLE "agreements" ADD COLUMN IF NOT EXISTS "move_in_approved_name" text DEFAULT '';
 ALTER TABLE "agreements" ADD COLUMN IF NOT EXISTS "move_in_approved_id_no" text DEFAULT '';

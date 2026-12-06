@@ -56,6 +56,7 @@ export type PdfApproval = { approvedAt: any; name?: string | null; idNo?: string
 export type PdfAgreement = AgreementLike & {
   tenantSignature?: string | null; caretakerSignature?: string | null; landlordSignature?: string | null; agentSignature?: string | null;
   caretakerNotPresent?: boolean | null; offlineScanData?: string | null; tenantSignMode?: string | null; landlordSignMode?: string | null;
+  caretakerApprovedAt?: any; landlordApprovedAt?: any; tenantSignedVia?: string | null;
 };
 
 export function AgreementPdf({ a, logoSrc, stampSrc, agentPhone, photos = [], approvals }: { a: PdfAgreement; logoSrc?: string; stampSrc?: string; agentPhone?: string; photos?: PdfPhoto[]; approvals?: { move_in?: PdfApproval; move_out?: PdfApproval } | null }) {
@@ -69,7 +70,7 @@ export function AgreementPdf({ a, logoSrc, stampSrc, agentPhone, photos = [], ap
       <Text style={styles.small}>Signature</Text>
       <View style={styles.sigLine}>{signature ? <Image src={signature} style={styles.sigImg} /> : null}</View>
       <View style={styles.kv}><Text style={styles.k}>Date</Text><Text style={styles.v}>{signedAt ? fmtDateTime(signedAt) : "____ / ____ / 20____"}</Text></View>
-      {signature ? <Text style={styles.small}>Signed {mode === "offline" ? "offline (pen) — scan on file" : "online"}{mode ? "" : ""}</Text> : <Text style={styles.pending}>{pendingText}</Text>}
+      {signature ? <Text style={styles.small}>Signed {mode === "offline" ? "offline (pen) — scan on file" : mode || "online"}</Text> : signedAt ? <Text style={styles.small}>✓ APPROVED — one tap ({mode || "online"})</Text> : <Text style={styles.pending}>{pendingText}</Text>}
       {children}
     </View>
   );
@@ -146,8 +147,8 @@ export function AgreementPdf({ a, logoSrc, stampSrc, agentPhone, photos = [], ap
         <Text style={styles.para}>IN WITNESS WHEREOF the parties have executed this Agreement on the dates indicated below. Signing order: Tenant → (Caretaker witness, if present) → Landlord → Agency stamp.</Text>
         <View style={styles.sigGrid}>
           <Sig title="1. Tenant Signature Block" name={a.tenantName} lines={[["National ID", a.tenantIdNo || ""], ["Phone No.", a.tenantPhone || ""]]} signature={a.tenantSignature} signedAt={a.tenantSignedAt} mode={a.tenantSignMode} pendingText="Awaiting tenant signature" />
-          <Sig title="2. Caretaker Witness (optional)" name={a.caretakerName || ""} lines={[["Role", "Caretaker — witness"]]} signature={a.caretakerSignature} signedAt={a.caretakerSignedAt} pendingText={a.caretakerNotPresent ? "Caretaker not present at signing" : "Optional — if available"} />
-          <Sig title="3. Landlord Signature Block" name={a.landlordName || ""} lines={[["ID / Reg No.", a.landlordIdNo || ""], ["Phone No.", a.landlordPhone || ""]]} signature={a.landlordSignature} signedAt={a.landlordSignedAt} mode={a.landlordSignMode} pendingText="Awaiting landlord signature" />
+          <Sig title="2. Caretaker Witness (optional)" name={a.caretakerName || ""} lines={[["Role", "Caretaker — witness"]]} signature={a.caretakerSignature} signedAt={a.caretakerApprovedAt || a.caretakerSignedAt} mode="one-tap approval" pendingText={a.caretakerNotPresent ? "Caretaker not present at signing" : "Optional — if available"} />
+          <Sig title="3. Landlord Signature Block" name={a.landlordName || ""} lines={[["ID / Reg No.", a.landlordIdNo || ""], ["Phone No.", a.landlordPhone || ""]]} signature={a.landlordSignature} signedAt={a.landlordApprovedAt || a.landlordSignedAt} mode={a.landlordSignMode || "one-tap approval"} pendingText="Awaiting landlord approval" />
           <View style={styles.sigBlock} wrap={false}>
             <Text style={styles.sigTitle}>4. Agency / Agent & Official Stamp</Text>
             <View style={styles.kv}><Text style={styles.k}>Agency</Text><Text style={styles.v}>{AGENCY_NAME}</Text></View>
