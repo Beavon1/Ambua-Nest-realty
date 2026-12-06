@@ -17,6 +17,14 @@ const STATUS_CLS: Record<string, string> = {
   "Fully Approved & Executed": "bg-emerald-100 text-emerald-800",
   Completed: "bg-emerald-100 text-emerald-800", Voided: "bg-red-100 text-red-700", Draft: "bg-slate-100 text-slate-700",
 };
+const stageOf = (a: AgreementRow): "Awaiting Tenant" | "Awaiting Agent Stamp" | "Ready for Landlord Tick Approval" | "Fully Approved" | "Voided" => {
+  if (a.status === "Voided") return "Voided";
+  if ((a.landlordApprovedAt || a.landlordSignature) && a.agentStampedAt) return "Fully Approved";
+  if (a.agentStampedAt) return "Ready for Landlord Tick Approval";
+  if (a.tenantSignedAt || a.tenantSignature || a.tenantIdVerified || a.offlineScanData) return "Awaiting Agent Stamp";
+  return "Awaiting Tenant";
+};
+const STAGE_CLS: Record<string, string> = { "Awaiting Tenant": "bg-amber-100 text-amber-800 border-amber-300", "Awaiting Agent Stamp": "bg-sky-100 text-sky-800 border-sky-300", "Ready for Landlord Tick Approval": "bg-violet-100 text-violet-800 border-violet-400", "Fully Approved": "bg-emerald-100 text-emerald-800 border-emerald-300", Voided: "bg-red-100 text-red-700 border-red-300" };
 const statusText = (st: string) => st === "Fully Approved & Executed" || st === "Completed" ? "Fully Approved" : st === "Stamped by Agent — Awaiting Landlord Approval" ? "Awaiting Landlord" : st === "Signed by Tenant — Awaiting Agent Stamp & Caretaker Witness" ? "Awaiting Agent Stamp" : st;
 
 export default function AgreementPanel({ role, plotScope, tenants, settings, logoSrc, stampSrc, showToast, waLink, gatewayConfigured, sendViaGateway, photosOnly, approvedOnly }: {
@@ -39,6 +47,7 @@ export default function AgreementPanel({ role, plotScope, tenants, settings, log
   const [edit, setEdit] = useState<any>({});
   const [scanParties, setScanParties] = useState<string[]>(["tenant", "landlord"]);
   const [busy2, setBusy2] = useState(false);
+  const [tickApprove, setTickApprove] = useState(false);
   const [officeId, setOfficeId] = useState("");
   const [photoAgreementId, setPhotoAgreementId] = useState("");
   const [filter, setFilter] = useState(approvedOnly ? "landlordPending" : "all");
@@ -59,7 +68,7 @@ export default function AgreementPanel({ role, plotScope, tenants, settings, log
   const openFull = async (id: string, t?: "document" | "sign" | "edit" | "photos" | "approved") => {
     if (!t) t = approvedOnly || role === "landlord" ? "approved" : "document";
     const r = await apiGet<AgreementRow>(`/api/agreements?id=${id}`);
-    if (r.ok && r.data) { setOpen(r.data); setTab(t); setSig(""); setAgree(false); setCaretakerNotPresent(!!r.data.caretakerNotPresent); setCaretakerName(r.data.caretakerName || ""); setEdit({ ...r.data }); setDocPhotos([]); setDocApprovals(null); loadPhotos(id); }
+    if (r.ok && r.data) { setOpen(r.data); setTab(t); setSig(""); setAgree(false); setCaretakerNotPresent(!!r.data.caretakerNotPresent); setCaretakerName(r.data.caretakerName || ""); setEdit({ ...r.data }); setDocPhotos([]); setDocApprovals(null); setTickApprove(false); loadPhotos(id); }
     else showToast(`❌ ${r.error}`);
   };
   const refreshOpen = async (row?: AgreementRow) => { if (row) { setOpen(row); setEdit({ ...row }); } await load(); };
@@ -176,11 +185,15 @@ export default function AgreementPanel({ role, plotScope, tenants, settings, log
                 <td className="px-3 py-3 text-center text-xs whitespace-nowrap">
                   <span title="Tenant" className={a.hasTenantSignature || a.tenantSignature ? "text-emerald-600" : "text-slate-300"}>👤✓</span> <span title="Caretaker" className={a.hasCaretakerSignature || a.caretakerSignature ? "text-emerald-600" : a.caretakerNotPresent ? "text-slate-400 line-through" : "text-slate-300"}>🧑‍🔧✓</span> <span title="Landlord" className={a.hasLandlordSignature || a.landlordSignature ? "text-emerald-600" : "text-slate-300"}>🏠✓</span> <span title="Stamp" className={a.agentStampedAt ? "text-emerald-600" : "text-slate-300"}>🔏✓</span>{(a.hasOfflineScan || a.offlineScanData) && <span className="ml-1" title="Signed scan uploaded">📎</span>}
                 </td>
-                <td className="px-3 py-3 text-center"><span className={`text-[10px] font-extrabold px-2 py-1 rounded-full ${STATUS_CLS[a.status] || "bg-slate-100"}`} title={a.status}>{statusText(a.status)}</span></td>
+                <td className="px-3 py-3 text-center">
+                    <span className={`inline-block text-[10px] font-extrabold px-2 py-1 rounded-full border ${STATUS_CLS[a.status] || "bg-slate-100"}`} title={a.status}>{statusText(a.status)}</span>
+                    {(role === "landlord" || role === "admin") && <div className={`mt-1 inline-block text-[9.5px] font-extrabold px-1.5 py-0.5 rounded-full border ${STAGE_CLS[stageOf(a)]}`}>{stageOf(a) === "Ready for Landlord Tick Approval" ? "🔔 READY FOR YOUR TICK" : stageOf(a)}</div>}
+                  </td>
                 <td className="px-3 py-3 text-center whitespace-nowrap">
-                  <button onClick={() => openFull(a.id)} className={`text-xs font-bold px-2.5 py-1.5 rounded-lg mr-1 ${role === "landlord" && !a.landlordApprovedAt && !a.landlordSignature && a.agentStampedAt ? "bg-emerald-600 text-white" : "bg-slate-900 text-white"}`}>
-                    {role === "landlord" && a.agentStampedAt && !a.landlordApprovedAt && !a.landlordSignature ? "✓ Approved" : "Open"}
-                  </button>
+                  {(role === "landlord" || role === "admin") && stageOf(a) === "Ready for Landlord Tick Approval" && (
+                    <button disabled={busy2} onClick={async () => { setBusy2(true); const r = await apiPost<AgreementRow>("/api/agreements/sign", { id: a.id, party: "landlord", approved: true }); setBusy2(false); if (r.ok && r.data) { showToast("✅ Approved — Fully Approved & Executed"); load(); } else showToast(`❌ ${r.error}`); }} className="text-xs font-extrabold bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-2 rounded-lg mr-1 shadow">✓ Tick to Approve</button>
+                  )}
+                  <button onClick={() => openFull(a.id)} className={`text-xs font-bold px-2.5 py-1.5 rounded-lg mr-1 ${role === "landlord" && stageOf(a) === "Ready for Landlord Tick Approval" ? "bg-slate-900 text-white" : "bg-slate-900 text-white"}`}>Open</button>
                   <a href={pdfUrl(a)} className="text-xs font-bold bg-emerald-600 text-white px-2.5 py-1.5 rounded-lg mr-1">⬇ PDF</a>
                   {role === "admin" && !a.tenantSignature && !a.hasTenantSignature && a.status !== "Voided" && <button onClick={async () => { if (!confirm(`Delete draft ${a.refNo}?`)) return; const r = await apiDelete(`/api/agreements?id=${a.id}`); if (r.ok) { showToast("Draft deleted"); load(); } else showToast(`❌ ${r.error}`); }} className="text-xs font-bold bg-red-50 text-red-700 border border-red-200 px-2.5 py-1.5 rounded-lg">Delete</button>}
                 </td>
@@ -210,9 +223,18 @@ export default function AgreementPanel({ role, plotScope, tenants, settings, log
       )}
 
       {open && (
-        <div className="fixed inset-0 bg-black/60 z-50 flex items-start justify-center p-2 sm:p-4 overflow-y-auto no-print-overlay" onClick={() => setOpen(null)}>
-          <div className="bg-slate-50 rounded-2xl w-full max-w-5xl shadow-2xl my-2" onClick={e => e.stopPropagation()}>
-            <div className="p-4 border-b border-slate-200 bg-white rounded-t-2xl flex flex-col lg:flex-row lg:items-center justify-between gap-3 no-print">
+        <div className="fixed inset-0 bg-black/70 z-[9999] flex items-start justify-center p-2 sm:p-4 overflow-y-auto no-print-overlay" onClick={() => setOpen(null)}>
+          <div className="bg-slate-50 rounded-2xl w-full max-w-5xl shadow-2xl my-4 sm:my-6" onClick={e => e.stopPropagation()}>
+            {(role === "landlord" || role === "admin") && stageOf(open) === "Ready for Landlord Tick Approval" && (
+              <div className="no-print bg-emerald-600 text-white px-4 py-3 rounded-t-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <label className="flex items-start gap-3 cursor-pointer select-none">
+                  <input type="checkbox" checked={tickApprove} onChange={e => setTickApprove(e.target.checked)} className="mt-0.5 w-6 h-6 accent-white shrink-0" />
+                  <span className="font-extrabold text-sm sm:text-base leading-tight">✓ Tick to Approve Agreement — {open.landlordName || "Landlord"}<span className="block text-[11px] font-semibold text-emerald-100">Tap the box, then press Approve. Ref {open.refNo} • H{open.houseNo} • {open.plotName}</span></span>
+                </label>
+                <button disabled={busy2 || !tickApprove} onClick={() => oneTap("landlord", { approved: true })} className="shrink-0 bg-white text-emerald-800 font-extrabold px-5 py-3 rounded-xl text-sm disabled:opacity-50">✓ Approve Agreement</button>
+              </div>
+            )}
+            <div className="p-3 sm:p-4 border-b border-slate-200 bg-white rounded-t-2xl flex flex-col lg:flex-row lg:items-center justify-between gap-3 no-print sticky top-0 z-20 shadow-sm">
               <div>
                 <div className="font-extrabold text-slate-900">{open.refNo} <span className={`ml-2 text-[10px] font-extrabold px-2 py-1 rounded-full ${STATUS_CLS[open.status] || "bg-slate-100"}`} title={open.status}>{statusText(open.status)}</span></div>
                 <div className="text-xs text-slate-500">{open.tenantName} • House {open.houseNo} • {open.plotName} • {open.unitType}</div>
@@ -288,8 +310,15 @@ export default function AgreementPanel({ role, plotScope, tenants, settings, log
                     <div className="bg-amber-50 border border-amber-300 rounded-xl p-4">
                       <div className="font-extrabold text-amber-900">⏳ Awaiting your approval</div>
                       <div className="text-xs text-slate-600 mt-1">Tenant {open.tenantName} has executed and Ambua Nest Realty applied the official stamp on {fmtDateTime(open.agentStampedAt)} (Ref {open.refNo}).</div>
-                      <button disabled={busy2} onClick={() => oneTap("landlord", { approved: true })} className="mt-3 w-full bg-emerald-600 text-white font-extrabold py-4 rounded-xl text-base disabled:opacity-50">✓ Approved — Approve Agreement</button>
-                      <p className="text-[11px] text-slate-500 mt-2">One tap. No drawing. Your approval is timestamped against Ref {open.refNo}.</p>
+                      <label className="mt-3 flex items-start gap-3 cursor-pointer select-none bg-white border-2 border-emerald-500 rounded-xl p-3">
+                        <input type="checkbox" checked={tickApprove} onChange={e => setTickApprove(e.target.checked)} className="mt-0.5 w-6 h-6 accent-emerald-600 shrink-0" />
+                        <span className="text-sm font-extrabold text-emerald-900 leading-tight">✓ Tick to Approve Agreement
+                          <span className="block text-[11px] font-semibold text-slate-600">I, {open.landlordName || "Landlord"}, approve the tenancy agreement for House {open.houseNo}, {open.plotName} (tenant {open.tenantName}). Ref {open.refNo}.</span>
+                        </span>
+                      </label>
+                      <button disabled={busy2 || !tickApprove} onClick={() => oneTap("landlord", { approved: true })} className="mt-2 w-full bg-emerald-600 text-white font-extrabold py-4 rounded-xl text-base disabled:opacity-50">✓ Approved — Approve Agreement</button>
+                      {!tickApprove && <p className="text-[11px] text-slate-500 mt-1 text-center">Tick the box above to enable the Approve button.</p>}
+                      <p className="text-[11px] text-slate-500 mt-2">One tick + one tap. Your approval is timestamped against Ref {open.refNo}.</p>
                     </div>
                   ) : (
                     <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 text-sm text-slate-600">Not yet routed to you — the agreement is awaiting the official Ambua Nest Realty stamp. You can review the terms and condition photos in the other tabs meanwhile.</div>
@@ -402,8 +431,17 @@ export default function AgreementPanel({ role, plotScope, tenants, settings, log
                         </div>
                         {!(open.landlordApprovedAt || open.landlordSignature) && (
                           open.agentStampedAt
-                            ? <button disabled={busy2} onClick={() => oneTap("landlord", { approved: true })} className="mt-2 bg-emerald-600 text-white font-extrabold px-4 py-3 rounded-xl text-sm w-full disabled:opacity-50">✓ Approve Agreement — {open.landlordName || "Landlord"}</button>
-                            : <p className="text-[11px] text-amber-700 mt-2 bg-amber-50 border border-amber-200 rounded-lg p-2">Awaiting Ambua Nest Realty's official stamp. The agreement is routed here automatically once stamped.</p>
+                            ? <div className="mt-2 border-2 border-emerald-500 rounded-xl p-3 bg-emerald-50">
+                                <label className="flex items-start gap-3 cursor-pointer select-none">
+                                  <input type="checkbox" checked={tickApprove} onChange={e => setTickApprove(e.target.checked)} className="mt-0.5 w-6 h-6 accent-emerald-600 shrink-0" />
+                                  <span className="text-sm font-extrabold text-emerald-900 leading-tight">✓ Tick to Approve Agreement<span className="block text-[11px] font-semibold text-slate-600">I, {open.landlordName || "Landlord"}, approve this tenancy agreement for House {open.houseNo}, {open.plotName}. Ref {open.refNo}.</span></span>
+                                </label>
+                                <button disabled={busy2 || !tickApprove} onClick={() => oneTap("landlord", { approved: true })} className="mt-2 w-full bg-emerald-600 text-white font-extrabold py-3.5 rounded-xl text-sm disabled:opacity-50">✓ APPROVED — Approve Agreement</button>
+                                {!tickApprove && <p className="text-[11px] text-slate-500 mt-1 text-center">Tick the box above to enable approval.</p>}
+                              </div>
+                            : <div className="mt-2 text-[11px] bg-amber-50 border border-amber-200 text-amber-800 rounded-lg p-2">
+                                <b>Awaiting Ambua Nest Realty's official stamp.</b> Current stage: <b>{stageOf(open)}</b>. The agreement is routed to {open.landlordName || "the Landlord"} with a one-tap tick as soon as the agent approves &amp; stamps it.
+                              </div>
                         )}
                       </div>
                     )}

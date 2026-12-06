@@ -210,6 +210,18 @@ export const SCHEMA_SQL: string[] = [
   `ALTER TABLE "agreements" ADD COLUMN IF NOT EXISTS "move_out_approval_mode" text DEFAULT ''`,
   `ALTER TABLE "agreements" ADD COLUMN IF NOT EXISTS "move_out_manifest_hash" text DEFAULT ''`,
 
+  // ---------- role-name repair: LANDLORD = Benedict Nyatangi, AGENT = Beavon Atambo ----------
+  // Any agreement still carrying the agent's name (or a blank) in the LANDLORD block is corrected.
+  // Block 4 (Agency / Agent) keeps "Beavon Atambo".
+  `UPDATE "agreements" SET "landlord_name" = 'Benedict Nyatangi', "updated_at" = now()
+     WHERE "landlord_name" IS NULL OR trim("landlord_name") = '' OR "landlord_name" ILIKE '%Beavon%'`,
+  `UPDATE "agreements" SET "agent_name" = 'Beavon Atambo', "updated_at" = now()
+     WHERE "agent_name" IS NULL OR trim("agent_name") = ''`,
+  `UPDATE "plots" SET "landlord_name" = 'Benedict Nyatangi'
+     WHERE "landlord_name" IS NULL OR trim("landlord_name") = '' OR "landlord_name" ILIKE '%Beavon%'`,
+  `UPDATE "settings" SET "landlord_name" = 'Benedict Nyatangi'
+     WHERE "landlord_name" IS NULL OR trim("landlord_name") = '' OR "landlord_name" ILIKE '%Beavon%'`,
+
   // ---------- agreement_photos (append-only evidence) ----------
   `CREATE TABLE IF NOT EXISTS "agreement_photos" (
     "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),

@@ -1903,7 +1903,7 @@ export default function Home() {
       </div>
       {/* Notifications drawer */}
       {showNotifs && (
-        <div className="fixed inset-0 z-50" onClick={() => setShowNotifs(false)}>
+        <div className="fixed inset-0 z-[9990]" onClick={() => setShowNotifs(false)}>
           <div className="absolute right-3 top-20 w-[min(94vw,420px)] max-h-[75vh] overflow-y-auto bg-white rounded-2xl shadow-2xl border border-slate-200" onClick={e => e.stopPropagation()}>
             <div className="p-4 border-b border-slate-100 flex items-center justify-between sticky top-0 bg-white rounded-t-2xl">
               <div><div className="font-extrabold text-slate-900">🔔 Notifications</div><div className="text-[11px] text-slate-500">{roleMode.type === "caretaker" ? `Caretaker inbox — ${roleMode.plot}` : roleMode.type === "landlord" ? "Landlord inbox" : "Admin inbox — caretaker entries & approvals"} • {notifUnread} unread</div></div>
@@ -1936,14 +1936,14 @@ export default function Home() {
 
       {/* Toast */}
       {toast && (
-        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white px-5 py-3 rounded-xl shadow-2xl text-sm font-medium flex items-center gap-2">
+        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-[10000] bg-slate-900 text-white px-5 py-3 rounded-xl shadow-2xl text-sm font-medium flex items-center gap-2">
           <span className="w-2 h-2 rounded-full bg-emerald-400 inline-block" />
           {toast}
         </div>
       )}
 
       {/* Header */}
-      <header className="bg-[#0F3D2E] text-white sticky top-0 z-40 shadow-lg">
+      <header className="bg-[#0F3D2E] text-white sticky top-0 z-30 shadow-lg">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4">
           <div className="flex flex-col lg:flex-row lg:items-center gap-4 justify-between">
             <div className="flex items-start gap-4">
@@ -2053,7 +2053,7 @@ export default function Home() {
       </header>
 
       {/* Tabs */}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 mt-6 relative z-10">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 mt-6 relative">
         {isRestrictedRole && roleMode.type === "landlord" && (
           <div className="flex gap-2 overflow-x-auto pb-2">
             {([
@@ -3845,8 +3845,8 @@ export default function Home() {
         const dueMonth = tenantTotalDue(t, monthFilter, paidMonth);
         const totalPaid = paidForTenantAll(t.id);
         return (
-          <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4" onClick={() => setStatementTenant(null)}>
-            <div className="bg-white rounded-2xl max-w-2xl w-full max-h-[92vh] overflow-y-auto shadow-2xl" onClick={e => e.stopPropagation()}>
+          <div className="fixed inset-0 bg-black/70 z-[9999] flex items-start justify-center overflow-y-auto p-3 sm:p-6" onClick={() => setStatementTenant(null)}>
+            <div className="bg-white rounded-2xl max-w-2xl w-full my-4 max-h-[calc(100vh-2rem)] overflow-y-auto shadow-2xl" onClick={e => e.stopPropagation()}>
               <div id="statement-print" className="p-6">
                 <div className="flex items-center gap-3 border-b-2 border-[#0F3D2E] pb-3">
                   <img src={logoSrc} alt="Logo" className="w-14 h-14 rounded-xl object-cover bg-black" />
@@ -3888,8 +3888,8 @@ export default function Home() {
 
       {/* Receipt Modal */}
       {receipt && (
-        <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4" onClick={() => setReceipt(null)}>
-          <div className="bg-white rounded-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto shadow-2xl" onClick={e => e.stopPropagation()}>
+        <div className="fixed inset-0 bg-black/70 z-[9999] flex items-start justify-center overflow-y-auto p-3 sm:p-6" onClick={() => setReceipt(null)}>
+          <div className="bg-white rounded-2xl max-w-lg w-full my-4 max-h-[calc(100vh-2rem)] overflow-y-auto shadow-2xl" onClick={e => e.stopPropagation()}>
             <div id="receipt-print" className="p-6">
               <div className="text-center border-b-2 border-[#0F3D2E] pb-4">
                 <img src={logoSrc} alt="Logo" className="w-16 h-16 mx-auto rounded-2xl object-cover bg-black" />
@@ -3960,8 +3960,8 @@ export default function Home() {
 
       {/* Full-Payment Message Modal */}
       {msgTenant && (
-        <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4" onClick={() => { setMsgTenant(null); setMsgPayment(null); }}>
-          <div className="bg-white rounded-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto shadow-2xl" onClick={e => e.stopPropagation()}>
+        <div className="fixed inset-0 bg-black/70 z-[9999] flex items-start justify-center overflow-y-auto p-3 sm:p-6" onClick={() => { setMsgTenant(null); setMsgPayment(null); }}>
+          <div className="bg-white rounded-2xl max-w-lg w-full my-4 max-h-[calc(100vh-2rem)] overflow-y-auto shadow-2xl" onClick={e => e.stopPropagation()}>
             <div className="p-5 border-b border-slate-100 flex items-start justify-between">
               <div>
                 <h3 className="font-extrabold text-lg text-emerald-800">✅ Full-Payment Message</h3>
@@ -3989,8 +3989,8 @@ export default function Home() {
 
       {/* Rent Reminder Modal */}
       {remTenant && (
-        <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4" onClick={() => setRemTenant(null)}>
-          <div className="bg-white rounded-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto shadow-2xl" onClick={e => e.stopPropagation()}>
+        <div className="fixed inset-0 bg-black/70 z-[9999] flex items-start justify-center overflow-y-auto p-3 sm:p-6" onClick={() => setRemTenant(null)}>
+          <div className="bg-white rounded-2xl max-w-lg w-full my-4 max-h-[calc(100vh-2rem)] overflow-y-auto shadow-2xl" onClick={e => e.stopPropagation()}>
             <div className="p-5 border-b border-slate-100 flex items-start justify-between">
               <div>
                 <h3 className="font-extrabold text-lg text-orange-800">⏰ Rent Reminder Message</h3>
@@ -4019,8 +4019,8 @@ export default function Home() {
 
       {/* Give Notice to Vacate Modal */}
       {noticeTenant && (
-        <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4" onClick={() => setNoticeTenant(null)}>
-          <div className="bg-white rounded-2xl max-w-md w-full shadow-2xl" onClick={e => e.stopPropagation()}>
+        <div className="fixed inset-0 bg-black/70 z-[9999] flex items-start justify-center overflow-y-auto p-3 sm:p-6" onClick={() => setNoticeTenant(null)}>
+          <div className="bg-white rounded-2xl max-w-md w-full my-4 shadow-2xl" onClick={e => e.stopPropagation()}>
             <div className="p-5 border-b border-slate-100 bg-orange-50 rounded-t-2xl">
               <h3 className="font-extrabold text-lg text-orange-800">🚪 Give Notice to Vacate</h3>
               <p className="text-xs text-slate-600 mt-0.5">{noticeTenant.fullName} • {noticeTenant.plotName} • House {noticeTenant.houseNo}</p>
@@ -4048,8 +4048,8 @@ export default function Home() {
 
       {/* Caretaker scoped Unit Edit Modal */}
       {unitEditTenant && (
-        <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4" onClick={() => setUnitEditTenant(null)}>
-          <div className="bg-white rounded-2xl max-w-md w-full shadow-2xl" onClick={e => e.stopPropagation()}>
+        <div className="fixed inset-0 bg-black/70 z-[9999] flex items-start justify-center overflow-y-auto p-3 sm:p-6" onClick={() => setUnitEditTenant(null)}>
+          <div className="bg-white rounded-2xl max-w-md w-full my-4 shadow-2xl" onClick={e => e.stopPropagation()}>
             <div className="p-5 border-b border-slate-100 bg-sky-50 rounded-t-2xl">
               <h3 className="font-extrabold text-lg text-sky-900">✏️ Edit Unit — House {unitEditTenant.houseNo}</h3>
               <p className="text-xs text-slate-600 mt-0.5">{unitEditTenant.fullName} • {unitEditTenant.plotName}. Caretakers can change <b>only</b> unit type and water / electricity details.</p>
@@ -4071,8 +4071,8 @@ export default function Home() {
 
       {/* Caretaker Vacate Request Modal */}
       {vacateReqTenant && (
-        <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4" onClick={() => setVacateReqTenant(null)}>
-          <div className="bg-white rounded-2xl max-w-md w-full shadow-2xl" onClick={e => e.stopPropagation()}>
+        <div className="fixed inset-0 bg-black/70 z-[9999] flex items-start justify-center overflow-y-auto p-3 sm:p-6" onClick={() => setVacateReqTenant(null)}>
+          <div className="bg-white rounded-2xl max-w-md w-full my-4 shadow-2xl" onClick={e => e.stopPropagation()}>
             <div className="p-5 border-b border-slate-100 bg-orange-50 rounded-t-2xl">
               <h3 className="font-extrabold text-lg text-orange-800">🚪 Vacate Request / Notice</h3>
               <p className="text-xs text-slate-600 mt-0.5">{vacateReqTenant.fullName} • House {vacateReqTenant.houseNo} • {vacateReqTenant.plotName}</p>
@@ -4090,8 +4090,8 @@ export default function Home() {
 
       {/* Caretaker PIN Modal */}
       {pinPlot && (
-        <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4" onClick={() => setPinPlot(null)}>
-          <div className="bg-white rounded-2xl max-w-sm w-full shadow-2xl p-6" onClick={e => e.stopPropagation()}>
+        <div className="fixed inset-0 bg-black/70 z-[9999] flex items-start justify-center overflow-y-auto p-3 sm:p-6" onClick={() => setPinPlot(null)}>
+          <div className="bg-white rounded-2xl max-w-sm w-full my-4 shadow-2xl p-6" onClick={e => e.stopPropagation()}>
             <div className="text-center">
               <div className="w-14 h-14 mx-auto rounded-2xl bg-amber-500 flex items-center justify-center text-2xl">🔒</div>
               <h3 className="font-extrabold text-lg mt-3">Caretaker: {pinPlot}</h3>
@@ -4107,7 +4107,7 @@ export default function Home() {
         </div>
       )}
 
-      <footer className="max-w-7xl mx-auto px-4 sm:px-6 pb-8 text-center text-xs text-slate-400 relative z-10">
+      <footer className="max-w-7xl mx-auto px-4 sm:px-6 pb-8 text-center text-xs text-slate-400 relative">
         {settings.agencyName} • {settings.location} • Manager: {settings.managerName} • {settings.phone} • Offline-ready • Auto-syncs to cloud
       </footer>
     </div>

@@ -192,6 +192,14 @@ ALTER TABLE "agreements" ADD COLUMN IF NOT EXISTS "move_out_approved_name" text 
 ALTER TABLE "agreements" ADD COLUMN IF NOT EXISTS "move_out_approved_id_no" text DEFAULT '';
 ALTER TABLE "agreements" ADD COLUMN IF NOT EXISTS "move_out_approval_mode" text DEFAULT '';
 ALTER TABLE "agreements" ADD COLUMN IF NOT EXISTS "move_out_manifest_hash" text DEFAULT '';
+UPDATE "agreements" SET "landlord_name" = 'Benedict Nyatangi', "updated_at" = now()
+     WHERE "landlord_name" IS NULL OR trim("landlord_name") = '' OR "landlord_name" ILIKE '%Beavon%';
+UPDATE "agreements" SET "agent_name" = 'Beavon Atambo', "updated_at" = now()
+     WHERE "agent_name" IS NULL OR trim("agent_name") = '';
+UPDATE "plots" SET "landlord_name" = 'Benedict Nyatangi'
+     WHERE "landlord_name" IS NULL OR trim("landlord_name") = '' OR "landlord_name" ILIKE '%Beavon%';
+UPDATE "settings" SET "landlord_name" = 'Benedict Nyatangi'
+     WHERE "landlord_name" IS NULL OR trim("landlord_name") = '' OR "landlord_name" ILIKE '%Beavon%';
 CREATE TABLE IF NOT EXISTS "agreement_photos" (
     "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     "agreement_id" uuid NOT NULL REFERENCES "agreements"("id") ON DELETE CASCADE,
