@@ -1,0 +1,43 @@
+# Render Blueprint — Ambua Nest Realty WhatsApp Gateway
+# Deploy: Render Dashboard → New → Blueprint → select this repo.
+# NOTE: persistent disks are only available on paid instance types (Starter and above).
+#       The disk keeps the WhatsApp session so you do NOT re-scan the QR after each deploy/restart.
+services:
+  - type: web
+    name: ambua-whatsapp-gateway
+    runtime: node
+    plan: starter
+    region: frankfurt
+    branch: main
+    buildCommand: npm install --omit=dev
+    startCommand: npm start
+    healthCheckPath: /health
+    autoDeploy: true
+    numInstances: 1
+    envVars:
+      - key: NODE_VERSION
+        value: 20.18.0
+      - key: PORT
+        value: 10000
+      - key: API_SECRET
+        generateValue: true
+      - key: WEBHOOK_SECRET
+        generateValue: true
+      - key: SESSION_DIR
+        value: /var/data/auth_session
+      - key: WEBHOOK_URL
+        value: https://ambua-nest-realty.onrender.com/api/whatsapp/webhook
+      - key: ALLOWED_ORIGINS
+        value: https://ambua-nest-realty.onrender.com
+      - key: BUSINESS_NAME
+        value: Ambua Nest Realty
+      - key: MIN_DELAY_MS
+        value: "1500"
+      - key: MAX_DELAY_MS
+        value: "3000"
+      - key: LOG_LEVEL
+        value: silent
+    disk:
+      name: whatsapp-session
+      mountPath: /var/data/auth_session
+      sizeGB: 1

@@ -1,0 +1,30 @@
+{
+  "name": "ambua-whatsapp-gateway",
+  "version": "1.0.0",
+  "description": "Self-hosted WhatsApp Gateway API for Ambua Nest Realty (house-hunting client updates + property management messages) built on Express and Baileys — no Meta Cloud API required.",
+  "main": "server.js",
+  "private": true,
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "pm2:start": "pm2 start server.js --name ambua-whatsapp-gateway --time",
+    "pm2:logs": "pm2 logs ambua-whatsapp-gateway",
+    "pm2:restart": "pm2 restart ambua-whatsapp-gateway",
+    "pm2:save": "pm2 save",
+    "status": "node -e \"fetch('http://localhost:'+(process.env.PORT||3001)+'/status',{headers:{'x-api-key':process.env.API_SECRET||''}}).then(r=>r.json()).then(j=>console.log(JSON.stringify(j,null,2)))\"",
+    "logout": "node -e \"fetch('http://localhost:'+(process.env.PORT||3001)+'/logout',{method:'POST',headers:{'x-api-key':process.env.API_SECRET||''}}).then(r=>r.json()).then(j=>console.log(JSON.stringify(j,null,2)))\""
+  },
+  "dependencies": {
+    "@hapi/boom": "^10.0.1",
+    "@whiskeysockets/baileys": "6.7.24",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "pino": "^9.6.0",
+    "qrcode": "^1.5.4"
+  }
+}

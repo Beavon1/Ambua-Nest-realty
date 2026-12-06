@@ -33,8 +33,8 @@ export const GET = withApi(async (req: NextRequest) => {
   if (type === "tenants") {
     const rows = await db.select().from(tenants).orderBy(tenants.plotName, tenants.houseNo);
     const csv = toCSV(
-      ["Plot", "House No", "Tenant Name", "Phone", "Monthly Rent (KSh)", "Rent Due Day", "Electricity Bill (KSh)", "Water Bill (KSh)", "Penalty (KSh)", "Total Monthly Due (KSh)", "Security Deposit (KSh)", "Move-In Date", "Status"],
-      rows.map(r => [r.plotName, r.houseNo, r.fullName, r.phone, r.monthlyRent, r.rentDueDay, r.electricityBill, r.waterBill, r.penaltyAmount, (r.monthlyRent || 0) + (r.electricityBill || 0) + (r.waterBill || 0), r.securityDeposit, r.moveInDate, r.status])
+      ["Plot", "House No", "Unit Type", "Tenant Name", "Phone", "Monthly Rent (KSh)", "Rent Due Day", "Electricity Bill (KSh)", "Water Bill (KSh)", "Penalty (KSh)", "Total Monthly Due (KSh)", "Security Deposit (KSh)", "Move-In Date", "Status", "Caretaker Room", "Caretaker Name", "Caretaker Phone", "Water Type", "Water Meter No", "Power Type", "Power Meter No"],
+      rows.map(r => [r.plotName, r.houseNo, r.unitType || "Bed Sitter", r.fullName, r.phone, r.monthlyRent, r.rentDueDay, r.electricityBill, r.waterBill, r.penaltyAmount, (r.monthlyRent || 0) + (r.electricityBill || 0) + (r.waterBill || 0), r.securityDeposit, r.moveInDate, r.status, r.caretakerRoom ? "Yes" : "No", r.caretakerName || "", r.caretakerPhone || "", r.waterType || "Postpaid", r.waterMeterNo || "", r.powerType || "Prepaid", r.powerMeterNo || ""])
     );
     return new NextResponse(csv, {
       headers: { "Content-Type": "text/csv", "Content-Disposition": `attachment; filename="ambua-nest-tenants-${date}.csv"` },

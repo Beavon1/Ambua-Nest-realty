@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { apiFetch, apiGet, apiPost, apiPut, apiDelete } from "@/lib/safe-fetch";
 
 /* ---------- Types ---------- */
-type Plot = { id: string; name: string; location?: string; landlordBank?: string; landlordPaybill?: string; landlordAccount?: string; landlordName?: string; managementFeePercent?: number; caretakerPin?: string };
+type Plot = { id: string; name: string; location?: string; landlordBank?: string; landlordPaybill?: string; landlordAccount?: string; landlordName?: string; managementFeePercent?: number; caretakerPin?: string; caretakerRoom?: boolean; caretakerName?: string; caretakerPhone?: string; caretakerRoomNotes?: string };
 type Tenant = {
   id: string;
   plotId: string | null;
@@ -23,6 +23,16 @@ type Tenant = {
   electricityBill?: number;
   waterBill?: number;
   penaltyAmount?: number;
+  // Unit category, caretaker room & utilities (optional → safe defaults via helpers below)
+  unitType?: string;
+  caretakerRoom?: boolean;
+  caretakerRoomNotes?: string;
+  caretakerName?: string;
+  caretakerPhone?: string;
+  waterType?: string;
+  waterMeterNo?: string;
+  powerType?: string;
+  powerMeterNo?: string;
 };
 type VacantUnit = {
   id: string;
@@ -32,6 +42,12 @@ type VacantUnit = {
   monthlyRent: number;
   status: string;
   notes: string;
+  caretakerRoom?: boolean;
+  caretakerRoomNotes?: string;
+  waterType?: string;
+  waterMeterNo?: string;
+  powerType?: string;
+  powerMeterNo?: string;
 };
 type Payment = {
   id: string;
@@ -63,6 +79,7 @@ const DEFAULT_TEMPLATE = `Hello {tenantName}, thank you for your rent payment! �
 Agency: {agencyName}
 Plot: {plotName} • House: {houseNo}
 Month: {monthLabel}
+Unit: {unitType} • Water: {waterType} • Power: {powerType}
 Rent: {rent} | Electricity: {electricity} | Water: {water} | Penalty: {penalty}
 Total Due: {totalDue}
 Amount Paid: {amountPaid}
@@ -78,6 +95,7 @@ const DEFAULT_REMINDER = `Hello {tenantName}, this is a friendly rent reminder f
 
 ⏰ RENT REMINDER — {monthLabel}
 Plot: {plotName} • House: {houseNo}
+Unit: {unitType} • Water: {waterType} • Power: {powerType}
 Total Due: {totalDue} (Rent {rent} + Electricity {electricity} + Water {water}{penaltyLine})
 Paid: {amountPaid}
 Balance: {balance}
@@ -95,6 +113,23 @@ const LS_AGENCY = "ambua_nest_realty_agency_v2";
 const LS_PENDING = "ambua_nest_pending_v2";
 
 const CHANNELS = ["M-Pesa Paybill", "M-Pesa Till", "M-Pesa Send Money", "Cash", "Bank"];
+
+/* ---- Unit categories & utilities (safe defaults for legacy records) ---- */
+const UNIT_TYPES = ["One Bedroom", "Bed Sitter", "Single Room", "Shop"] as const;
+const METER_TYPES = ["Prepaid", "Postpaid"] as const;
+const DEFAULT_UNIT_TYPE = "Bed Sitter";
+const DEFAULT_WATER_TYPE = "Postpaid";
+const DEFAULT_POWER_TYPE = "Prepaid";
+type UnitLike = { unitType?: string; caretakerRoom?: boolean; waterType?: string; powerType?: string; caretakerName?: string; caretakerPhone?: string; caretakerRoomNotes?: string; waterMeterNo?: string; powerMeterNo?: string };
+const unitTypeOf = (u: UnitLike) => (UNIT_TYPES as readonly string[]).includes(u.unitType || "") ? (u.unitType as string) : DEFAULT_UNIT_TYPE;
+const waterTypeOf = (u: UnitLike) => u.waterType === "Prepaid" ? "Prepaid" : DEFAULT_WATER_TYPE;
+const powerTypeOf = (u: UnitLike) => u.powerType === "Postpaid" ? "Postpaid" : DEFAULT_POWER_TYPE;
+const hasCaretakerRoom = (u: UnitLike) => u.caretakerRoom === true;
+const unitTypeIcon = (t: string) => t === "One Bedroom" ? "🛏️" : t === "Single Room" ? "🚪" : t === "Shop" ? "🏪" : "🛋️";
+const unitTypeCls = (t: string) => t === "One Bedroom" ? "bg-indigo-100 text-indigo-800" : t === "Single Room" ? "bg-slate-200 text-slate-800" : t === "Shop" ? "bg-pink-100 text-pink-800" : "bg-violet-100 text-violet-800";
+const meterCls = (m: string) => m === "Prepaid" ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800";
+/** One-line summary used in receipts, reminders and WhatsApp messages */
+const unitSummary = (u: UnitLike) => `${unitTypeOf(u)} • Water: ${waterTypeOf(u)} • Power: ${powerTypeOf(u)}${hasCaretakerRoom(u) ? " • Caretaker room: Yes" : ""}`;
 
 /** Two-stage approval: Pending / Under Review → Approved / Not Approved */
 const isApproved = (p: { status?: string }) => (p.status || "Approved") === "Approved";
@@ -187,7 +222,8 @@ export default function Home() {
   const [paymentStatusFilter, setPaymentStatusFilter] = useState<string>("all");
   const [codeStatusFilter, setCodeStatusFilter] = useState<string>("all");
   const [moneyPlot, setMoneyPlot] = useState<string>("all");
-  const [vacantForm, setVacantForm] = useState({ plotName: "", houseNo: "", unitType: "House", monthlyRent: "", status: "Ready to Let", notes: "" });
+  const EMPTY_VFORM = { plotName: "", houseNo: "", unitType: DEFAULT_UNIT_TYPE, monthlyRent: "", status: "Ready to Let", notes: "", caretakerRoom: false, caretakerRoomNotes: "", waterType: DEFAULT_WATER_TYPE, waterMeterNo: "", powerType: DEFAULT_POWER_TYPE, powerMeterNo: "" };
+  const [vacantForm, setVacantForm] = useState({ ...EMPTY_VFORM });
   const [editingVacantId, setEditingVacantId] = useState<string | null>(null);
   const [noticeTenant, setNoticeTenant] = useState<Tenant | null>(null);
   const [noticeForm, setNoticeForm] = useState({ noticeDate: todayISO(), expectedMoveOut: "", notes: "" });
@@ -208,7 +244,14 @@ export default function Home() {
 
   // Tenant form
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [tForm, setTForm] = useState({ plotName: "", houseNo: "", fullName: "", phone: "", monthlyRent: "", securityDeposit: "", moveInDate: todayISO(), status: "Active", rentDueDay: "5", electricityBill: "", waterBill: "", penaltyAmount: "" });
+  const EMPTY_TFORM = { plotName: "", houseNo: "", fullName: "", phone: "", monthlyRent: "", securityDeposit: "", moveInDate: todayISO(), status: "Active", rentDueDay: "5", electricityBill: "", waterBill: "", penaltyAmount: "", unitType: DEFAULT_UNIT_TYPE, caretakerRoom: false, caretakerRoomNotes: "", caretakerName: "", caretakerPhone: "", waterType: DEFAULT_WATER_TYPE, waterMeterNo: "", powerType: DEFAULT_POWER_TYPE, powerMeterNo: "" };
+  const [tForm, setTForm] = useState({ ...EMPTY_TFORM });
+  // Dashboard unit filters
+  const [unitTypeFilter, setUnitTypeFilter] = useState<string>("all");
+  const [caretakerFilter, setCaretakerFilter] = useState<string>("all");
+  const [waterFilter, setWaterFilter] = useState<string>("all");
+  const [powerFilter, setPowerFilter] = useState<string>("all");
+  const [houseFilter, setHouseFilter] = useState<string>("");
 
   // Payment form
   const [editingPaymentId, setEditingPaymentId] = useState<string | null>(null);
@@ -233,7 +276,8 @@ export default function Home() {
 
   // Plot form
   const [editingPlotId, setEditingPlotId] = useState<string | null>(null);
-  const [newPlot, setNewPlot] = useState({ name: "", location: "Eldoret", landlordBank: "Equity Bank", landlordPaybill: "247247", landlordAccount: "407352", landlordName: "Beavon Atambo", managementFeePercent: "10", caretakerPin: "1234" });
+  const EMPTY_PLOT = { name: "", location: "Eldoret", landlordBank: "Equity Bank", landlordPaybill: "247247", landlordAccount: "407352", landlordName: "Beavon Atambo", managementFeePercent: "10", caretakerPin: "1234", caretakerRoom: false, caretakerName: "", caretakerPhone: "", caretakerRoomNotes: "" };
+  const [newPlot, setNewPlot] = useState({ ...EMPTY_PLOT });
   const [showGuide, setShowGuide] = useState(true);
 
   // Caretaker + Landlord state
@@ -244,6 +288,8 @@ export default function Home() {
   const [pinPlot, setPinPlot] = useState<string | null>(null);
   const [caretakerSyncing, setCaretakerSyncing] = useState(false);
   const [notifs, setNotifs] = useState<Notification[]>([]);
+  const [gw, setGw] = useState<{ configured: boolean; connected: boolean; me?: any; error?: string | null; sent?: any } | null>(null);
+  const [gwSending, setGwSending] = useState(false);
   const [notifUnread, setNotifUnread] = useState(0);
   const [showNotifs, setShowNotifs] = useState(false);
 
@@ -361,6 +407,22 @@ export default function Home() {
     else showToast(`❌ ${r.error}`);
   }
 
+  /* ---------- Self-hosted WhatsApp Gateway bridge (/api/whatsapp) ---------- */
+  async function loadGatewayStatus() {
+    const r = await apiGet<any>("/api/whatsapp");
+    if (r.ok && r.data) setGw({ configured: !!r.data.configured, connected: !!r.data.connected, me: r.data.me, error: r.data.error || null, sent: r.data.sent });
+    else setGw({ configured: true, connected: false, error: r.error });
+  }
+  async function sendViaGateway(phone: string, message: string, category: "house_hunting" | "rent_management", clientName?: string, plotOrArea?: string) {
+    if (!phone) { showToast("No phone number on file"); return false; }
+    setGwSending(true);
+    const r = await apiPost<any>("/api/whatsapp", { phone, message, category, clientName, plotOrArea });
+    setGwSending(false);
+    if (r.ok && r.data?.ok) { showToast(`📡 Sent via WhatsApp API to ${r.data.to}`); return true; }
+    showToast(`❌ WhatsApp API: ${r.data?.error || r.error || "failed"}`);
+    return false;
+  }
+
   async function handleVacantSave(e?: React.FormEvent) {
     if (e) e.preventDefault();
     if (!vacantForm.plotName.trim() || !vacantForm.houseNo.trim()) { showToast("Plot and House/Unit Code required"); return; }
@@ -376,7 +438,7 @@ export default function Home() {
       else { showToast(`❌ ${r.error}`); return; }
     }
     setEditingVacantId(null);
-    setVacantForm({ plotName: "", houseNo: "", unitType: "House", monthlyRent: "", status: "Ready to Let", notes: "" });
+    setVacantForm({ ...EMPTY_VFORM });
   }
 
   async function deleteVacant(id: string) {
@@ -392,7 +454,7 @@ export default function Home() {
     if (!name) return;
     const phone = prompt("Tenant phone number (optional):") || "";
     if (!online) { showToast("Go online to assign tenant"); return; }
-    const r = await apiPost<Tenant>("/api/tenants", { plotName: vu.plotName, houseNo: vu.houseNo, fullName: name.trim(), phone: phone.trim(), monthlyRent: vu.monthlyRent, securityDeposit: vu.monthlyRent, moveInDate: todayISO(), status: "Active", rentDueDay: 5, electricityBill: 0, waterBill: 0, penaltyAmount: 0 });
+    const r = await apiPost<Tenant>("/api/tenants", { plotName: vu.plotName, houseNo: vu.houseNo, fullName: name.trim(), phone: phone.trim(), monthlyRent: vu.monthlyRent, securityDeposit: vu.monthlyRent, moveInDate: todayISO(), status: "Active", rentDueDay: 5, electricityBill: 0, waterBill: 0, penaltyAmount: 0, unitType: unitTypeOf(vu), caretakerRoom: hasCaretakerRoom(vu), caretakerRoomNotes: vu.caretakerRoomNotes || "", waterType: waterTypeOf(vu), waterMeterNo: vu.waterMeterNo || "", powerType: powerTypeOf(vu), powerMeterNo: vu.powerMeterNo || "" });
     if (r.ok && r.data) {
       setTenants(prev => [...prev, r.data!]);
       await apiDelete(`/api/vacant-units?id=${vu.id}`);
@@ -403,7 +465,7 @@ export default function Home() {
   }
 
   function copyHouseInfo(vu: VacantUnit) {
-    const msg = `🏠 House ${vu.houseNo} — ${vu.plotName}\nType: ${vu.unitType}\nRent: ${fmt(vu.monthlyRent)}/mo\nStatus: ${vu.status}${vu.notes ? `\nNotes: ${vu.notes}` : ""}\n— ${settings.agencyName} • ${settings.managerName} • ${settings.phone}`;
+    const msg = `🏠 House ${vu.houseNo} — ${vu.plotName}\nType: ${unitTypeOf(vu)}\nRent: ${fmt(vu.monthlyRent)}/mo\nWater: ${waterTypeOf(vu)} • Power: ${powerTypeOf(vu)}${hasCaretakerRoom(vu) ? "\nCaretaker room: Yes" : ""}\nStatus: ${vu.status}${vu.notes ? `\nNotes: ${vu.notes}` : ""}\n— ${settings.agencyName} • ${settings.managerName} • ${settings.phone}`;
     navigator.clipboard.writeText(msg);
     showToast("House info copied — paste in WhatsApp");
   }
@@ -435,7 +497,7 @@ export default function Home() {
       // Auto-list the unit under Vacant Units (if not already listed)
       const already = vacantUnits.some(v => v.plotName === tenant.plotName && v.houseNo.toLowerCase() === tenant.houseNo.toLowerCase());
       if (!already) {
-        const vr = await apiPost<VacantUnit>("/api/vacant-units", { plotName: tenant.plotName, houseNo: tenant.houseNo, unitType: "House", monthlyRent: tenant.monthlyRent, status: "Cleaning/Repairs", notes: `Previous tenant: ${tenant.fullName} (moved out ${todayISO()})` });
+        const vr = await apiPost<VacantUnit>("/api/vacant-units", { plotName: tenant.plotName, houseNo: tenant.houseNo, monthlyRent: tenant.monthlyRent, status: "Cleaning/Repairs", notes: `Previous tenant: ${tenant.fullName} (moved out ${todayISO()})`, unitType: unitTypeOf(tenant), caretakerRoom: hasCaretakerRoom(tenant), caretakerRoomNotes: tenant.caretakerRoomNotes || "", waterType: waterTypeOf(tenant), waterMeterNo: tenant.waterMeterNo || "", powerType: powerTypeOf(tenant), powerMeterNo: tenant.powerMeterNo || "" });
         if (vr.ok && vr.data) setVacantUnits(prev => [...prev, vr.data!]);
       }
       showToast("Moved out — unit marked Vacant & listed in Vacant Units");
@@ -630,6 +692,7 @@ export default function Home() {
   useEffect(() => {
     if (!startupUnlocked || !online) return;
     loadNotifications();
+    if (roleMode.type === "admin") loadGatewayStatus();
     const id = setInterval(loadNotifications, 45000);
     return () => clearInterval(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -651,17 +714,32 @@ export default function Home() {
     return Array.from(set.keys()).sort();
   }, [plots, tenants]);
 
+  /** Dashboard unit filters: Unit Type • Caretaker Room • Water • Power • House code */
+  const unitFiltersActive = unitTypeFilter !== "all" || caretakerFilter !== "all" || waterFilter !== "all" || powerFilter !== "all" || houseFilter.trim() !== "";
+  function matchesUnitFilters(t: Tenant) {
+    if (unitTypeFilter !== "all" && unitTypeOf(t) !== unitTypeFilter) return false;
+    if (caretakerFilter === "yes" && !hasCaretakerRoom(t)) return false;
+    if (caretakerFilter === "no" && hasCaretakerRoom(t)) return false;
+    if (waterFilter !== "all" && waterTypeOf(t) !== waterFilter) return false;
+    if (powerFilter !== "all" && powerTypeOf(t) !== powerFilter) return false;
+    if (houseFilter.trim() && !t.houseNo.toLowerCase().includes(houseFilter.trim().toLowerCase())) return false;
+    return true;
+  }
+  function clearUnitFilters() { setUnitTypeFilter("all"); setCaretakerFilter("all"); setWaterFilter("all"); setPowerFilter("all"); setHouseFilter(""); }
+
   const filteredTenants = useMemo(() => {
     return tenants.filter(t => {
       if (plotFilter !== "all" && t.plotName !== plotFilter) return false;
+      if (!matchesUnitFilters(t)) return false;
       if (statusFilter === "active" && t.status !== "Active") return false;
       if (statusFilter === "Notice Given" && t.status !== "Notice Given") return false;
       if (statusFilter === "Vacant" && t.status !== "Vacant" && t.status !== "Vacated") return false;
       return true;
     });
-  }, [tenants, plotFilter, statusFilter]);
+  }, [tenants, plotFilter, statusFilter, unitTypeFilter, caretakerFilter, waterFilter, powerFilter, houseFilter]);
 
-  const activeTenants = useMemo(() => tenants.filter(t => t.status === "Active" && (plotFilter === "all" || t.plotName === plotFilter)), [tenants, plotFilter]);
+  const activeTenants = useMemo(() => tenants.filter(t => t.status === "Active" && (plotFilter === "all" || t.plotName === plotFilter) && matchesUnitFilters(t)), [tenants, plotFilter, unitTypeFilter, caretakerFilter, waterFilter, powerFilter, houseFilter]);
+  const filteredTenantIds = useMemo(() => new Set(activeTenants.map(t => t.id)), [activeTenants]);
 
   function paidForTenant(tenantId: string, month: string) {
     return payments.filter(p => p.tenantId === tenantId && p.forMonth === month).reduce((s, p) => s + p.amount, 0);
@@ -720,7 +798,7 @@ export default function Home() {
     const rentOnly = active.reduce((s, t) => s + t.monthlyRent, 0);
     const billsTotal = active.reduce((s, t) => s + (t.electricityBill || 0) + (t.waterBill || 0), 0);
     const penaltiesTotal = active.reduce((s, t) => s + penaltyFor(t, monthFilter, paidForTenant(t.id, monthFilter)), 0);
-    const collectedMonth = payments.filter(p => p.forMonth === monthFilter && (plotFilter === "all" || p.plotName === plotFilter)).reduce((s, p) => s + p.amount, 0);
+    const collectedMonth = payments.filter(p => p.forMonth === monthFilter && (plotFilter === "all" || p.plotName === plotFilter) && (!unitFiltersActive || (p.tenantId && filteredTenantIds.has(p.tenantId)))).reduce((s, p) => s + p.amount, 0);
     const balance = active.reduce((s, t) => s + tenantBalance(t, monthFilter), 0);
     const overdue = active.filter(t => {
       const paid = paidForTenant(t.id, monthFilter);
@@ -852,6 +930,15 @@ export default function Home() {
       electricityBill: Number(tForm.electricityBill) || 0,
       waterBill: Number(tForm.waterBill) || 0,
       penaltyAmount: Number(tForm.penaltyAmount) || 0,
+      unitType: tForm.unitType || DEFAULT_UNIT_TYPE,
+      caretakerRoom: !!tForm.caretakerRoom,
+      caretakerRoomNotes: tForm.caretakerRoomNotes.trim(),
+      caretakerName: tForm.caretakerName.trim(),
+      caretakerPhone: tForm.caretakerPhone.trim(),
+      waterType: tForm.waterType || DEFAULT_WATER_TYPE,
+      waterMeterNo: tForm.waterMeterNo.trim(),
+      powerType: tForm.powerType || DEFAULT_POWER_TYPE,
+      powerMeterNo: tForm.powerMeterNo.trim(),
     };
     if (!online) {
       // offline queue
@@ -895,12 +982,12 @@ export default function Home() {
 
   function resetTenantForm() {
     setEditingId(null);
-    setTForm({ plotName: "", houseNo: "", fullName: "", phone: "", monthlyRent: "", securityDeposit: "", moveInDate: todayISO(), status: "Active", rentDueDay: "5", electricityBill: "", waterBill: "", penaltyAmount: "" });
+    setTForm({ ...EMPTY_TFORM, moveInDate: todayISO() });
   }
 
   function editTenant(t: Tenant) {
     setEditingId(t.id);
-    setTForm({ plotName: t.plotName, houseNo: t.houseNo, fullName: t.fullName, phone: t.phone, monthlyRent: String(t.monthlyRent), securityDeposit: String(t.securityDeposit), moveInDate: t.moveInDate || todayISO(), status: t.status, rentDueDay: String(t.rentDueDay || 5), electricityBill: String(t.electricityBill || ""), waterBill: String(t.waterBill || ""), penaltyAmount: String(t.penaltyAmount || "") });
+    setTForm({ plotName: t.plotName, houseNo: t.houseNo, fullName: t.fullName, phone: t.phone, monthlyRent: String(t.monthlyRent), securityDeposit: String(t.securityDeposit), moveInDate: t.moveInDate || todayISO(), status: t.status, rentDueDay: String(t.rentDueDay || 5), electricityBill: String(t.electricityBill || ""), waterBill: String(t.waterBill || ""), penaltyAmount: String(t.penaltyAmount || ""), unitType: unitTypeOf(t), caretakerRoom: hasCaretakerRoom(t), caretakerRoomNotes: t.caretakerRoomNotes || "", caretakerName: t.caretakerName || "", caretakerPhone: t.caretakerPhone || "", waterType: waterTypeOf(t), waterMeterNo: t.waterMeterNo || "", powerType: powerTypeOf(t), powerMeterNo: t.powerMeterNo || "" });
     setActiveTab("tenants");
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
@@ -1082,14 +1169,14 @@ export default function Home() {
 
   function editPlot(p: Plot) {
     setEditingPlotId(p.id);
-    setNewPlot({ name: p.name, location: p.location || "Eldoret", landlordBank: p.landlordBank || "Equity Bank", landlordPaybill: p.landlordPaybill || "247247", landlordAccount: p.landlordAccount || "407352", landlordName: p.landlordName || "Beavon Atambo", managementFeePercent: String(p.managementFeePercent ?? 10), caretakerPin: p.caretakerPin || "1234" });
+    setNewPlot({ name: p.name, location: p.location || "Eldoret", landlordBank: p.landlordBank || "Equity Bank", landlordPaybill: p.landlordPaybill || "247247", landlordAccount: p.landlordAccount || "407352", landlordName: p.landlordName || "Beavon Atambo", managementFeePercent: String(p.managementFeePercent ?? 10), caretakerPin: p.caretakerPin || "1234", caretakerRoom: !!p.caretakerRoom, caretakerName: p.caretakerName || "", caretakerPhone: p.caretakerPhone || "", caretakerRoomNotes: p.caretakerRoomNotes || "" });
     setActiveTab("plots");
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   function resetPlotForm() {
     setEditingPlotId(null);
-    setNewPlot({ name: "", location: "Eldoret", landlordBank: "Equity Bank", landlordPaybill: "247247", landlordAccount: "407352", landlordName: "Beavon Atambo", managementFeePercent: "10", caretakerPin: "1234" });
+    setNewPlot({ ...EMPTY_PLOT });
   }
 
   async function addPlot(e: React.FormEvent) {
@@ -1106,7 +1193,7 @@ export default function Home() {
       return;
     }
     const r = await apiPost<Plot>("/api/plots", newPlot);
-    if (r.ok && r.data) { setPlots(prev => [...prev, r.data!]); setNewPlot({ name: "", location: "Eldoret", landlordBank: "Equity Bank", landlordPaybill: "247247", landlordAccount: "407352", landlordName: "Beavon Atambo", managementFeePercent: "10", caretakerPin: "1234" }); showToast("✓ Plot added — Caretaker tab auto-created"); fetchAll(); }
+    if (r.ok && r.data) { setPlots(prev => [...prev, r.data!]); setNewPlot({ ...EMPTY_PLOT }); showToast("✓ Plot added — Caretaker tab auto-created"); fetchAll(); }
     else showToast(`❌ ${r.error || "Failed to add plot"}`);
   }
 
@@ -1176,7 +1263,7 @@ export default function Home() {
       } else if (type === "codes") {
         csv = ["Transaction Code,Sender / Tenant Name,Phone Number,House No,Unit / Plot Name,Amount (KSh),Payment Date,For Month,Channel,Receipt Code", ...payments.filter(p => p.txnCode).map(p => [p.txnCode, `"${p.tenantName}"`, p.phone, p.houseNo, `"${p.plotName}"`, p.amount, p.paymentDate, p.forMonth, p.channel, p.receiptCode].join(","))].join("\n");
       } else {
-        csv = ["Plot,House No,Tenant Name,Phone,Monthly Rent,Rent Due Day,Electricity Bill,Water Bill,Penalty,Total Monthly Due,Security Deposit,Move-In Date,Status", ...tenants.map(t => [`"${t.plotName}"`, t.houseNo, `"${t.fullName}"`, t.phone, t.monthlyRent, t.rentDueDay || 5, t.electricityBill || 0, t.waterBill || 0, t.penaltyAmount || 0, (t.monthlyRent || 0) + (t.electricityBill || 0) + (t.waterBill || 0), t.securityDeposit, t.moveInDate, t.status].join(","))].join("\n");
+        csv = ["Plot,House No,Unit Type,Tenant Name,Phone,Monthly Rent,Rent Due Day,Electricity Bill,Water Bill,Penalty,Total Monthly Due,Security Deposit,Move-In Date,Status,Caretaker Room,Caretaker Name,Caretaker Phone,Water Type,Water Meter No,Power Type,Power Meter No", ...tenants.map(t => [`"${t.plotName}"`, t.houseNo, `"${unitTypeOf(t)}"`, `"${t.fullName}"`, t.phone, t.monthlyRent, t.rentDueDay || 5, t.electricityBill || 0, t.waterBill || 0, t.penaltyAmount || 0, (t.monthlyRent || 0) + (t.electricityBill || 0) + (t.waterBill || 0), t.securityDeposit, t.moveInDate, t.status, hasCaretakerRoom(t) ? "Yes" : "No", `"${t.caretakerName || ""}"`, t.caretakerPhone || "", waterTypeOf(t), t.waterMeterNo || "", powerTypeOf(t), t.powerMeterNo || ""].join(","))].join("\n");
       }
       const blob = new Blob([csv], { type: "text/csv" });
       const url = URL.createObjectURL(blob);
@@ -1250,6 +1337,11 @@ export default function Home() {
       paybillAccount: settings.paybillAccount || "Benom",
       paybillName: settings.paybillName || "Benom Enterprises",
       overpaid: overpaid > 0 ? ` (Overpaid by ${fmt(overpaid)} — will be credited)` : "",
+      unitType: unitTypeOf(tenant),
+      waterType: waterTypeOf(tenant),
+      powerType: powerTypeOf(tenant),
+      caretakerRoom: hasCaretakerRoom(tenant) ? "Yes" : "No",
+      unitSummary: unitSummary(tenant),
     };
     let msg = template;
     Object.entries(vars).forEach(([k, v]) => { msg = msg.split(`{${k}}`).join(v); });
@@ -1327,6 +1419,11 @@ export default function Home() {
       dueDate: dueDateLabel(tenant, month),
       daysOverdue: String(daysOverdue),
       overdueLine: overdue ? ` — OVERDUE by ${daysOverdue} day(s) ⚠️` : "",
+      unitType: unitTypeOf(tenant),
+      waterType: waterTypeOf(tenant),
+      powerType: powerTypeOf(tenant),
+      caretakerRoom: hasCaretakerRoom(tenant) ? "Yes" : "No",
+      unitSummary: unitSummary(tenant),
       managerName: settings.managerName,
       phone: settings.phone,
       location: settings.location,
@@ -1793,6 +1890,42 @@ export default function Home() {
             </div>
           </div>
           )}
+          {!isRestrictedRole && (
+          <div className="mt-2 bg-white/10 backdrop-blur rounded-2xl p-3 border border-white/10">
+            <div className="flex flex-wrap items-end gap-2">
+              <div className="min-w-[140px] flex-1">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-emerald-200">Unit Type</label>
+                <select value={unitTypeFilter} onChange={e => setUnitTypeFilter(e.target.value)} className="mt-1 w-full bg-white text-slate-900 rounded-xl px-3 py-2 text-sm font-semibold outline-none">
+                  <option value="all">All types</option>
+                  {UNIT_TYPES.map(ut => <option key={ut} value={ut}>{unitTypeIcon(ut)} {ut} ({tenants.filter(t => unitTypeOf(t) === ut && (plotFilter === "all" || t.plotName === plotFilter)).length})</option>)}
+                </select>
+              </div>
+              <div className="min-w-[130px]">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-emerald-200">Caretaker Room</label>
+                <select value={caretakerFilter} onChange={e => setCaretakerFilter(e.target.value)} className="mt-1 w-full bg-white text-slate-900 rounded-xl px-3 py-2 text-sm font-semibold outline-none">
+                  <option value="all">Any</option><option value="yes">🧑‍🔧 Available</option><option value="no">None</option>
+                </select>
+              </div>
+              <div className="min-w-[120px]">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-emerald-200">💧 Water</label>
+                <select value={waterFilter} onChange={e => setWaterFilter(e.target.value)} className="mt-1 w-full bg-white text-slate-900 rounded-xl px-3 py-2 text-sm font-semibold outline-none">
+                  <option value="all">Any</option>{METER_TYPES.map(m => <option key={m} value={m}>{m}</option>)}
+                </select>
+              </div>
+              <div className="min-w-[120px]">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-emerald-200">⚡ Power</label>
+                <select value={powerFilter} onChange={e => setPowerFilter(e.target.value)} className="mt-1 w-full bg-white text-slate-900 rounded-xl px-3 py-2 text-sm font-semibold outline-none">
+                  <option value="all">Any</option>{METER_TYPES.map(m => <option key={m} value={m}>{m}</option>)}
+                </select>
+              </div>
+              <div className="min-w-[110px]">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-emerald-200">House</label>
+                <input value={houseFilter} onChange={e => setHouseFilter(e.target.value)} placeholder="e.g. 4 / A1" className="mt-1 w-full bg-white text-slate-900 rounded-xl px-3 py-2 text-sm font-semibold outline-none" />
+              </div>
+              {unitFiltersActive && <button onClick={clearUnitFilters} className="bg-amber-500 text-[#0F3D2E] font-bold text-xs px-3 py-2.5 rounded-xl">✕ Clear ({activeTenants.length} match)</button>}
+            </div>
+          </div>
+          )}
         </div>
       </header>
 
@@ -2139,6 +2272,50 @@ export default function Home() {
                   <label className="text-xs font-bold text-slate-600">Phone Number</label>
                   <input value={tForm.phone} onChange={e => setTForm({ ...tForm, phone: e.target.value })} placeholder="07XX XXX XXX" className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-2.5 text-sm outline-none focus:border-emerald-500" />
                 </div>
+                <div>
+                  <label className="text-xs font-bold text-slate-600">Unit Type / Category *</label>
+                  <div className="grid grid-cols-2 gap-2 mt-1">
+                    {UNIT_TYPES.map(ut => (
+                      <button type="button" key={ut} onClick={() => setTForm({ ...tForm, unitType: ut })} className={`text-xs font-bold px-3 py-2.5 rounded-xl border-2 text-left ${tForm.unitType === ut ? "bg-[#0F3D2E] text-white border-[#0F3D2E]" : "bg-white text-slate-700 border-slate-200 hover:border-emerald-300"}`}>{unitTypeIcon(ut)} {ut}</button>
+                    ))}
+                  </div>
+                </div>
+                <div className="bg-sky-50 border border-sky-200 rounded-xl p-3 space-y-3">
+                  <div className="text-xs font-extrabold text-sky-800 uppercase tracking-wider">💧⚡ Water & Power Meter Type</div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="text-xs font-bold text-slate-600">💧 Water Type</label>
+                      <select value={tForm.waterType} onChange={e => setTForm({ ...tForm, waterType: e.target.value })} className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-2.5 text-sm outline-none bg-white">
+                        {METER_TYPES.map(m => <option key={m}>{m}</option>)}
+                      </select>
+                      <input value={tForm.waterMeterNo} onChange={e => setTForm({ ...tForm, waterMeterNo: e.target.value })} placeholder="Water meter no. (optional)" className="mt-1.5 w-full border border-slate-300 rounded-xl px-3 py-2 text-xs outline-none bg-white" />
+                    </div>
+                    <div>
+                      <label className="text-xs font-bold text-slate-600">⚡ Power Type</label>
+                      <select value={tForm.powerType} onChange={e => setTForm({ ...tForm, powerType: e.target.value })} className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-2.5 text-sm outline-none bg-white">
+                        {METER_TYPES.map(m => <option key={m}>{m}</option>)}
+                      </select>
+                      <input value={tForm.powerMeterNo} onChange={e => setTForm({ ...tForm, powerMeterNo: e.target.value })} placeholder="Meter / sub-meter no. (optional)" className="mt-1.5 w-full border border-slate-300 rounded-xl px-3 py-2 text-xs outline-none bg-white" />
+                    </div>
+                  </div>
+                </div>
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2">
+                  <label className="flex items-center justify-between cursor-pointer">
+                    <span className="text-xs font-extrabold text-slate-700 uppercase tracking-wider">🧑‍🔧 Caretaker Room Available</span>
+                    <span className="flex items-center gap-2">
+                      <span className={`text-[11px] font-bold ${tForm.caretakerRoom ? "text-emerald-700" : "text-slate-400"}`}>{tForm.caretakerRoom ? "Yes" : "No"}</span>
+                      <input type="checkbox" checked={tForm.caretakerRoom} onChange={e => setTForm({ ...tForm, caretakerRoom: e.target.checked })} className="sr-only" />
+                      <span onClick={() => setTForm({ ...tForm, caretakerRoom: !tForm.caretakerRoom })} className={`relative inline-block w-11 h-6 rounded-full transition ${tForm.caretakerRoom ? "bg-emerald-500" : "bg-slate-300"}`}><span className={`absolute top-0.5 w-5 h-5 bg-white rounded-full shadow transition ${tForm.caretakerRoom ? "left-5" : "left-0.5"}`} /></span>
+                    </span>
+                  </label>
+                  {tForm.caretakerRoom && (
+                    <div className="grid grid-cols-2 gap-2">
+                      <input value={tForm.caretakerName} onChange={e => setTForm({ ...tForm, caretakerName: e.target.value })} placeholder="Caretaker name (optional)" className="border border-slate-300 rounded-xl px-3 py-2 text-xs outline-none bg-white" />
+                      <input value={tForm.caretakerPhone} onChange={e => setTForm({ ...tForm, caretakerPhone: e.target.value })} placeholder="Caretaker phone (optional)" className="border border-slate-300 rounded-xl px-3 py-2 text-xs outline-none bg-white" />
+                      <input value={tForm.caretakerRoomNotes} onChange={e => setTForm({ ...tForm, caretakerRoomNotes: e.target.value })} placeholder="Notes (e.g. room next to gate)" className="col-span-2 border border-slate-300 rounded-xl px-3 py-2 text-xs outline-none bg-white" />
+                    </div>
+                  )}
+                </div>
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="text-xs font-bold text-slate-600">Monthly Rent (KSh)</label>
@@ -2240,6 +2417,12 @@ export default function Home() {
                           {overdue && <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-red-600 text-white">⏰ Overdue — Due {dueDateLabel(t, monthFilter)}</span>}
                         </div>
                         <div className="text-sm text-slate-600 mt-0.5">{t.plotName} • <b>House {t.houseNo}</b> • {t.phone || "No phone"} • <span className="text-xs">Due: {dueDateLabel(t, monthFilter)} (Day {t.rentDueDay || 5})</span></div>
+                        <div className="flex flex-wrap gap-1.5 mt-1.5">
+                          <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${unitTypeCls(unitTypeOf(t))}`}>{unitTypeIcon(unitTypeOf(t))} {unitTypeOf(t)}</span>
+                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${meterCls(waterTypeOf(t))}`} title={t.waterMeterNo ? `Water meter ${t.waterMeterNo}` : ""}>💧 Water: {waterTypeOf(t)}{t.waterMeterNo ? ` #${t.waterMeterNo}` : ""}</span>
+                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${meterCls(powerTypeOf(t))}`} title={t.powerMeterNo ? `Power meter ${t.powerMeterNo}` : ""}>⚡ Power: {powerTypeOf(t)}{t.powerMeterNo ? ` #${t.powerMeterNo}` : ""}</span>
+                          {hasCaretakerRoom(t) ? <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-100 text-teal-800" title={t.caretakerRoomNotes || ""}>🧑‍🔧 Caretaker room: Yes{t.caretakerName ? ` • ${t.caretakerName}` : ""}{t.caretakerPhone ? ` ${t.caretakerPhone}` : ""}</span> : <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-500">Caretaker room: No</span>}
+                        </div>
                         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-3 text-xs">
                           <div className="bg-slate-50 rounded-lg p-2"><div className="text-slate-400 font-bold uppercase text-[10px]">Rent + Bills Due</div><div className="font-bold">{fmt(totalDue)}</div><div className="text-[10px] text-slate-500">Rent {fmt(t.monthlyRent)} + ⚡{fmt(t.electricityBill || 0)} + 💧{fmt(t.waterBill || 0)}{penalty > 0 && <> + ⚠️{fmt(penalty)}</>}</div></div>
                           <div className="bg-emerald-50 rounded-lg p-2"><div className="text-emerald-600 font-bold uppercase text-[10px]">Paid ({monthLabel(monthFilter)})</div><div className="font-bold text-emerald-700">{fmt(paid)}</div></div>
@@ -2433,7 +2616,7 @@ export default function Home() {
                         <td className="px-4 py-3 whitespace-nowrap">{p.paymentDate}</td>
                         <td className="px-3 py-3 font-bold text-slate-700">{p.receiptCode}</td>
                         <td className="px-3 py-3"><div className="font-semibold">{p.tenantName}</div><div className="text-xs text-slate-400">{p.phone}</div></td>
-                        <td className="px-3 py-3">{p.plotName}<div className="text-xs text-slate-400">House {p.houseNo}</div></td>
+                        <td className="px-3 py-3">{p.plotName}<div className="text-xs text-slate-400">House {p.houseNo}</div>{(() => { const t = tenants.find(x => x.id === p.tenantId); return t ? <div className="flex flex-wrap gap-1 mt-1"><span className={`text-[9px] font-extrabold px-1.5 py-0.5 rounded-full ${unitTypeCls(unitTypeOf(t))}`}>{unitTypeIcon(unitTypeOf(t))} {unitTypeOf(t)}</span><span className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full ${meterCls(waterTypeOf(t))}`}>💧{waterTypeOf(t)}</span><span className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full ${meterCls(powerTypeOf(t))}`}>⚡{powerTypeOf(t)}</span>{hasCaretakerRoom(t) && <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-teal-100 text-teal-800">🧑‍🔧</span>}</div> : null; })()}</td>
                         <td className="text-center px-3 py-3">{monthLabel(p.forMonth)}</td>
                         <td className="text-right px-3 py-3 font-extrabold text-emerald-700">{fmt(p.amount)}</td>
                         <td className="px-3 py-3 text-xs">{p.channel}</td>
@@ -2508,7 +2691,7 @@ export default function Home() {
                         <td className="px-4 py-3"><span className="font-mono font-bold bg-slate-900 text-white px-2 py-1 rounded-lg text-xs">{p.txnCode}</span></td>
                         <td className="px-3 py-3 font-semibold">{p.tenantName}</td>
                         <td className="px-3 py-3">{p.phone}</td>
-                        <td className="px-3 py-3 font-bold">{p.houseNo}</td>
+                        <td className="px-3 py-3 font-bold">{p.houseNo}{(() => { const t = tenants.find(x => x.id === p.tenantId); return t ? <div className={`text-[9px] font-extrabold px-1.5 py-0.5 rounded-full inline-block mt-0.5 ${unitTypeCls(unitTypeOf(t))}`}>{unitTypeIcon(unitTypeOf(t))} {unitTypeOf(t)} • 💧{waterTypeOf(t)[0]} ⚡{powerTypeOf(t)[0]}</div> : null; })()}</td>
                         <td className="px-3 py-3">{p.plotName}</td>
                         <td className="text-right px-3 py-3 font-extrabold text-emerald-700">{fmt(p.amount)}</td>
                         <td className="px-3 py-3 whitespace-nowrap">{p.paymentDate}</td>
@@ -2665,7 +2848,7 @@ export default function Home() {
                       const total = tenantTotalDue(t, monthFilter, paid);
                       return (
                         <tr key={t.id} className="border-t border-slate-100 hover:bg-slate-50">
-                          <td className="px-4 py-3 font-bold">{t.houseNo}</td>
+                          <td className="px-4 py-3 font-bold">{t.houseNo}<div className="flex flex-wrap gap-1 mt-0.5"><span className={`text-[9px] font-extrabold px-1.5 py-0.5 rounded-full ${unitTypeCls(unitTypeOf(t))}`}>{unitTypeIcon(unitTypeOf(t))} {unitTypeOf(t)}</span><span className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full ${meterCls(waterTypeOf(t))}`}>💧{waterTypeOf(t)}</span><span className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full ${meterCls(powerTypeOf(t))}`}>⚡{powerTypeOf(t)}</span>{hasCaretakerRoom(t) && <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-teal-100 text-teal-800">🧑‍🔧 room</span>}</div></td>
                           <td className="px-3 py-3 font-semibold">{t.fullName}</td>
                           <td className="px-3 py-3">{t.phone}</td>
                           <td className="text-right px-3 py-3">{fmt(total)}</td>
@@ -2720,6 +2903,14 @@ export default function Home() {
                   <div className="bg-amber-50 rounded-xl p-4 text-center"><div className="text-[11px] font-bold uppercase text-amber-600">Vacant</div><div className="text-2xl font-extrabold mt-1 text-amber-800">{landlordStats.vacant + vacantUnits.filter(v => landlordPlot === "all" || v.plotName === landlordPlot).length}</div><div className="text-[10px] text-amber-700">{tenants.filter(t => t.status === "Notice Given" && (landlordPlot === "all" || t.plotName === landlordPlot)).length} on notice</div></div>
                   <div className="bg-slate-900 rounded-xl p-4 text-center text-white"><div className="text-[11px] font-bold uppercase text-slate-400">Collection Rate</div><div className="text-2xl font-extrabold mt-1">{landlordStats.rate}%</div></div>
                 </div>
+                <div className="flex flex-wrap gap-1.5 mt-3 text-[10px]">
+                  {UNIT_TYPES.map(ut => { const n = landlordTenants.filter(t => unitTypeOf(t) === ut).length; return n ? <span key={ut} className={`font-extrabold px-2 py-0.5 rounded-full ${unitTypeCls(ut)}`}>{unitTypeIcon(ut)} {n} × {ut}</span> : null; })}
+                  <span className={`font-bold px-2 py-0.5 rounded-full ${meterCls("Prepaid")}`}>💧 Prepaid water: {landlordTenants.filter(t => waterTypeOf(t) === "Prepaid").length}</span>
+                  <span className={`font-bold px-2 py-0.5 rounded-full ${meterCls("Postpaid")}`}>💧 Postpaid water: {landlordTenants.filter(t => waterTypeOf(t) === "Postpaid").length}</span>
+                  <span className={`font-bold px-2 py-0.5 rounded-full ${meterCls("Prepaid")}`}>⚡ Prepaid power: {landlordTenants.filter(t => powerTypeOf(t) === "Prepaid").length}</span>
+                  <span className={`font-bold px-2 py-0.5 rounded-full ${meterCls("Postpaid")}`}>⚡ Postpaid power: {landlordTenants.filter(t => powerTypeOf(t) === "Postpaid").length}</span>
+                  <span className="font-bold px-2 py-0.5 rounded-full bg-teal-100 text-teal-800">🧑‍🔧 Caretaker rooms: {landlordTenants.filter(t => hasCaretakerRoom(t)).length + plots.filter(pl => pl.caretakerRoom && (landlordPlot === "all" || pl.name === landlordPlot)).length}</span>
+                </div>
                 <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 mt-3">
                   <div className="bg-amber-50 border border-amber-200 rounded-xl p-4"><div className="text-[11px] font-bold uppercase text-amber-600">Expected Monthly Rent</div><div className="text-xl font-extrabold mt-1">{fmt(landlordStats.expected)}</div></div>
                   <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-4"><div className="text-[11px] font-bold uppercase text-emerald-600">Total Collected</div><div className="text-xl font-extrabold mt-1 text-emerald-800">{fmt(landlordStats.collected)}</div></div>
@@ -2736,7 +2927,7 @@ export default function Home() {
                       {landlordUnitRows.map(r => (
                         <tr key={r.tenant.id} className="border-t border-slate-100">
                           <td className="px-4 py-3">{r.tenant.plotName}</td>
-                          <td className="px-3 py-3 font-bold">{r.tenant.houseNo}</td>
+                          <td className="px-3 py-3 font-bold">{r.tenant.houseNo}<div className="text-[9px] font-semibold text-slate-500 whitespace-nowrap">{unitTypeIcon(unitTypeOf(r.tenant))} {unitTypeOf(r.tenant)} • 💧{waterTypeOf(r.tenant)} ⚡{powerTypeOf(r.tenant)}{hasCaretakerRoom(r.tenant) ? " • 🧑‍🔧" : ""}</div></td>
                           <td className="px-3 py-3 font-semibold">{r.tenant.fullName}</td>
                           <td className="text-right px-3 py-3">{fmt(r.total)}</td>
                           <td className="text-right px-3 py-3 text-emerald-700 font-semibold">{fmt(r.paid)}</td>
@@ -2978,8 +3169,8 @@ export default function Home() {
                     </div>
                     <div>
                       <label className="text-xs font-bold text-slate-600">Unit Type</label>
-                      <select value={vacantForm.unitType} onChange={e => setVacantForm({ ...vacantForm, unitType: e.target.value })} className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-2.5 text-sm outline-none">
-                        <option>House</option><option>Flat</option><option>Studio</option><option>Duplex</option><option>Room</option>
+                      <select value={vacantForm.unitType} onChange={e => setVacantForm({ ...vacantForm, unitType: e.target.value })} className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-2.5 text-sm outline-none" required>
+                        {UNIT_TYPES.map(ut => <option key={ut} value={ut}>{unitTypeIcon(ut)} {ut}</option>)}
                       </select>
                     </div>
                   </div>
@@ -2997,9 +3188,26 @@ export default function Home() {
                     <label className="text-xs font-bold text-slate-600">Notes</label>
                     <input value={vacantForm.notes} onChange={e => setVacantForm({ ...vacantForm, notes: e.target.value })} placeholder="Optional notes" className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-2.5 text-sm outline-none" />
                   </div>
+                  <div className="grid grid-cols-2 gap-3 bg-sky-50 border border-sky-200 rounded-xl p-3">
+                    <div>
+                      <label className="text-xs font-bold text-slate-600">💧 Water Type</label>
+                      <select value={vacantForm.waterType} onChange={e => setVacantForm({ ...vacantForm, waterType: e.target.value })} className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-2 text-sm outline-none bg-white">{METER_TYPES.map(m => <option key={m}>{m}</option>)}</select>
+                      <input value={vacantForm.waterMeterNo} onChange={e => setVacantForm({ ...vacantForm, waterMeterNo: e.target.value })} placeholder="Meter no." className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-1.5 text-xs outline-none bg-white" />
+                    </div>
+                    <div>
+                      <label className="text-xs font-bold text-slate-600">⚡ Power Type</label>
+                      <select value={vacantForm.powerType} onChange={e => setVacantForm({ ...vacantForm, powerType: e.target.value })} className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-2 text-sm outline-none bg-white">{METER_TYPES.map(m => <option key={m}>{m}</option>)}</select>
+                      <input value={vacantForm.powerMeterNo} onChange={e => setVacantForm({ ...vacantForm, powerMeterNo: e.target.value })} placeholder="Meter / sub-meter no." className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-1.5 text-xs outline-none bg-white" />
+                    </div>
+                  </div>
+                  <label className="flex items-center justify-between bg-slate-50 border border-slate-200 rounded-xl p-3 cursor-pointer">
+                    <span className="text-xs font-extrabold text-slate-700">🧑‍🔧 Caretaker Room Available</span>
+                    <span className="flex items-center gap-2"><span className={`text-[11px] font-bold ${vacantForm.caretakerRoom ? "text-emerald-700" : "text-slate-400"}`}>{vacantForm.caretakerRoom ? "Yes" : "No"}</span><input type="checkbox" checked={vacantForm.caretakerRoom} onChange={e => setVacantForm({ ...vacantForm, caretakerRoom: e.target.checked })} className="w-5 h-5 accent-emerald-600" /></span>
+                  </label>
+                  {vacantForm.caretakerRoom && <input value={vacantForm.caretakerRoomNotes} onChange={e => setVacantForm({ ...vacantForm, caretakerRoomNotes: e.target.value })} placeholder="Caretaker room notes (optional)" className="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs outline-none" />}
                   <div className="flex gap-2">
                     <button type="submit" className="flex-1 bg-[#0F3D2E] text-white font-bold py-3 rounded-xl text-sm">{editingVacantId ? "Save Changes" : "Add Vacant Unit"}</button>
-                    {editingVacantId && <button type="button" onClick={() => { setEditingVacantId(null); setVacantForm({ plotName: "", houseNo: "", unitType: "House", monthlyRent: "", status: "Ready to Let", notes: "" }); }} className="px-4 bg-slate-100 font-bold rounded-xl text-sm">Cancel</button>}
+                    {editingVacantId && <button type="button" onClick={() => { setEditingVacantId(null); setVacantForm({ ...EMPTY_VFORM }); }} className="px-4 bg-slate-100 font-bold rounded-xl text-sm">Cancel</button>}
                   </div>
                 </form>
               </div>
@@ -3016,14 +3224,14 @@ export default function Home() {
                           {units.map(v => (
                             <tr key={v.id} className="border-t border-slate-100 hover:bg-slate-50">
                               <td className="px-4 py-3 font-bold">{v.houseNo}</td>
-                              <td className="px-3 py-3">{v.unitType}</td>
+                              <td className="px-3 py-3"><span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${unitTypeCls(unitTypeOf(v))}`}>{unitTypeIcon(unitTypeOf(v))} {unitTypeOf(v)}</span><div className="flex gap-1 mt-1"><span className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full ${meterCls(waterTypeOf(v))}`}>💧{waterTypeOf(v)}</span><span className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full ${meterCls(powerTypeOf(v))}`}>⚡{powerTypeOf(v)}</span>{hasCaretakerRoom(v) && <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-teal-100 text-teal-800">🧑‍🔧</span>}</div></td>
                               <td className="text-right px-3 py-3 font-semibold">{fmt(v.monthlyRent)}</td>
                               <td className="text-center px-3 py-3"><span className={`text-xs font-bold px-2 py-1 rounded-full ${v.status === "Ready to Let" ? "bg-emerald-100 text-emerald-700" : "bg-amber-100 text-amber-700"}`}>{v.status}</span></td>
                               <td className="px-3 py-3 text-xs text-slate-500 max-w-[160px] truncate">{v.notes}</td>
                               <td className="text-center px-3 py-3 whitespace-nowrap">
                                 <button onClick={() => assignVacantTenant(v)} className="text-xs font-bold bg-emerald-600 text-white px-2 py-1.5 rounded-lg mr-1">Assign Tenant</button>
                                 <button onClick={() => copyHouseInfo(v)} className="text-xs font-bold bg-slate-100 text-slate-700 px-2 py-1.5 rounded-lg mr-1">Copy Info</button>
-                                <button onClick={() => { setEditingVacantId(v.id); setVacantForm({ plotName: v.plotName, houseNo: v.houseNo, unitType: v.unitType, monthlyRent: String(v.monthlyRent), status: v.status, notes: v.notes }); }} className="text-xs font-bold bg-amber-500 text-[#0F3D2E] px-2 py-1.5 rounded-lg mr-1">Edit</button>
+                                <button onClick={() => { setEditingVacantId(v.id); setVacantForm({ plotName: v.plotName, houseNo: v.houseNo, unitType: unitTypeOf(v), monthlyRent: String(v.monthlyRent), status: v.status, notes: v.notes, caretakerRoom: hasCaretakerRoom(v), caretakerRoomNotes: v.caretakerRoomNotes || "", waterType: waterTypeOf(v), waterMeterNo: v.waterMeterNo || "", powerType: powerTypeOf(v), powerMeterNo: v.powerMeterNo || "" }); }} className="text-xs font-bold bg-amber-500 text-[#0F3D2E] px-2 py-1.5 rounded-lg mr-1">Edit</button>
                                 <button onClick={() => deleteVacant(v.id)} className="text-xs font-bold bg-red-50 text-red-700 border border-red-200 px-2 py-1.5 rounded-lg">Delete</button>
                               </td>
                             </tr>
@@ -3056,6 +3264,19 @@ export default function Home() {
                 <div>
                   <label className="text-xs font-bold text-slate-600">Location</label>
                   <input value={newPlot.location} onChange={e => setNewPlot({ ...newPlot, location: e.target.value })} className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-2.5 text-sm outline-none" />
+                </div>
+                <div className="bg-teal-50 border border-teal-200 rounded-xl p-3 space-y-2">
+                  <label className="flex items-center justify-between cursor-pointer">
+                    <span className="text-[11px] font-extrabold uppercase tracking-wider text-teal-800">🧑‍🔧 Caretaker Room Available (plot level)</span>
+                    <span className="flex items-center gap-2"><span className={`text-[11px] font-bold ${newPlot.caretakerRoom ? "text-emerald-700" : "text-slate-400"}`}>{newPlot.caretakerRoom ? "Yes" : "No"}</span><input type="checkbox" checked={newPlot.caretakerRoom} onChange={e => setNewPlot({ ...newPlot, caretakerRoom: e.target.checked })} className="w-5 h-5 accent-emerald-600" /></span>
+                  </label>
+                  {newPlot.caretakerRoom && (
+                    <div className="grid grid-cols-2 gap-2">
+                      <input value={newPlot.caretakerName} onChange={e => setNewPlot({ ...newPlot, caretakerName: e.target.value })} placeholder="Caretaker name" className="border border-slate-300 rounded-lg px-2 py-2 text-sm outline-none bg-white" />
+                      <input value={newPlot.caretakerPhone} onChange={e => setNewPlot({ ...newPlot, caretakerPhone: e.target.value })} placeholder="Caretaker phone" className="border border-slate-300 rounded-lg px-2 py-2 text-sm outline-none bg-white" />
+                      <input value={newPlot.caretakerRoomNotes} onChange={e => setNewPlot({ ...newPlot, caretakerRoomNotes: e.target.value })} placeholder="Notes (e.g. ground floor, next to gate)" className="col-span-2 border border-slate-300 rounded-lg px-2 py-2 text-sm outline-none bg-white" />
+                    </div>
+                  )}
                 </div>
                 <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2">
                   <div className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">🏦 Agency Commission Payout Account (per plot)</div>
@@ -3091,6 +3312,7 @@ export default function Home() {
                     <div>
                       <h4 className="font-extrabold text-slate-900">{s.plot}</h4>
                       <p className="text-xs text-slate-500">{s.active} active • {s.units} total units</p>
+                      {(() => { const pl = plots.find(x => x.name === s.plot); const byType = UNIT_TYPES.map(ut => [ut, tenants.filter(t => t.plotName === s.plot && unitTypeOf(t) === ut).length] as const).filter(([, n]) => n > 0); return <div className="flex flex-wrap gap-1 mt-1">{byType.map(([ut, n]) => <span key={ut} className={`text-[9px] font-extrabold px-1.5 py-0.5 rounded-full ${unitTypeCls(ut)}`}>{unitTypeIcon(ut)} {n} {ut}</span>)}{pl?.caretakerRoom ? <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-teal-100 text-teal-800" title={pl.caretakerRoomNotes || ""}>🧑‍🔧 Caretaker room{pl.caretakerName ? `: ${pl.caretakerName}` : ""}{pl.caretakerPhone ? ` ${pl.caretakerPhone}` : ""}</span> : <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-500">No caretaker room</span>}</div>; })()}
                     </div>
                     <span className={`text-xs font-bold px-2 py-1 rounded-full ${s.rate >= 80 ? "bg-emerald-100 text-emerald-700" : "bg-amber-100 text-amber-700"}`}>{s.rate}%</span>
                   </div>
@@ -3185,13 +3407,13 @@ export default function Home() {
                   </div>
                   <div>
                     <label className="text-xs font-bold text-slate-600">💬 Full-Payment Message Template</label>
-                    <p className="text-[11px] text-slate-500 mt-0.5">Placeholders: {"{tenantName} {agencyName} {plotName} {houseNo} {monthLabel} {rent} {electricity} {water} {penalty} {totalDue} {amountPaid} {balance} {receiptCode} {paymentDate} {dueDate} {paybillBank} {paybillNumber} {paybillAccount} {paybillName} {managerName} {phone} {location} {txnCode} {channel}"}</p>
+                    <p className="text-[11px] text-slate-500 mt-0.5">Placeholders: {"{tenantName} {agencyName} {plotName} {houseNo} {monthLabel} {rent} {electricity} {water} {penalty} {totalDue} {amountPaid} {balance} {receiptCode} {paymentDate} {dueDate} {paybillBank} {paybillNumber} {paybillAccount} {paybillName} {managerName} {phone} {location} {txnCode} {channel} {unitType} {waterType} {powerType} {caretakerRoom} {unitSummary}"}</p>
                     <textarea value={sForm.messageTemplate || ""} onChange={e => setSForm({ ...sForm, messageTemplate: e.target.value })} className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-2.5 text-sm outline-none min-h-[140px] font-mono" />
                     <button type="button" onClick={() => setSForm({ ...sForm, messageTemplate: DEFAULT_TEMPLATE })} className="text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2 py-1 rounded-full mt-1">Reset to Default Template</button>
                   </div>
                   <div>
                     <label className="text-xs font-bold text-slate-600">⏰ Rent Reminder Message Template</label>
-                    <p className="text-[11px] text-slate-500 mt-0.5">Placeholders: {"{tenantName} {agencyName} {plotName} {houseNo} {monthLabel} {rent} {electricity} {water} {penalty} {penaltyLine} {totalDue} {amountPaid} {balance} {dueDate} {daysOverdue} {overdueLine} {paybillBank} {paybillNumber} {paybillAccount} {paybillName} {managerName} {phone} {location}"}</p>
+                    <p className="text-[11px] text-slate-500 mt-0.5">Placeholders: {"{tenantName} {agencyName} {plotName} {houseNo} {monthLabel} {rent} {electricity} {water} {penalty} {penaltyLine} {totalDue} {amountPaid} {balance} {dueDate} {daysOverdue} {overdueLine} {paybillBank} {paybillNumber} {paybillAccount} {paybillName} {managerName} {phone} {location} {unitType} {waterType} {powerType} {caretakerRoom} {unitSummary}"}</p>
                     <textarea value={sForm.reminderTemplate || ""} onChange={e => setSForm({ ...sForm, reminderTemplate: e.target.value })} className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-2.5 text-sm outline-none min-h-[140px] font-mono" />
                     <button type="button" onClick={() => setSForm({ ...sForm, reminderTemplate: DEFAULT_REMINDER })} className="text-[11px] font-bold text-orange-700 bg-orange-50 px-2 py-1 rounded-full mt-1">Reset to Default Reminder</button>
                   </div>
@@ -3277,6 +3499,26 @@ export default function Home() {
               </div>
 
               <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+                <div className="flex items-center justify-between">
+                  <h3 className="font-extrabold text-slate-900">📡 Self-hosted WhatsApp Gateway</h3>
+                  <button onClick={loadGatewayStatus} className="text-[11px] font-bold bg-slate-100 px-2.5 py-1.5 rounded-lg">↻ Check</button>
+                </div>
+                <p className="text-xs text-slate-500 mt-0.5">Your own WhatsApp API (ambua-whatsapp-gateway) for house-hunting clients & rent messages — no Meta Cloud API.</p>
+                <div className="mt-3 space-y-2 text-sm">
+                  {!gw && <div className="bg-slate-50 p-3 rounded-xl text-slate-500 text-xs">Checking…</div>}
+                  {gw && !gw.configured && <div className="bg-amber-50 border border-amber-200 p-3 rounded-xl text-xs text-amber-800">Not configured. On the website's Render service set <b>WHATSAPP_GATEWAY_URL</b> and <b>WHATSAPP_GATEWAY_KEY</b> (the gateway's API_SECRET), then redeploy. Deploy the gateway from the <b>ambua-whatsapp-gateway</b> folder (see its README).</div>}
+                  {gw && gw.configured && (
+                    <>
+                      <div className="flex justify-between bg-slate-50 p-3 rounded-xl"><span>Gateway link</span><b className={gw.connected ? "text-emerald-700" : "text-red-600"}>{gw.connected ? `✅ Linked${gw.me?.phone ? ` as ${gw.me.phone}` : ""}` : "⛔ Not linked — open the gateway /qr page"}</b></div>
+                      {gw.sent && <div className="flex justify-between bg-slate-50 p-3 rounded-xl"><span>Sent via API</span><b>🏠 {gw.sent.houseHuntingSent} house-hunting • 🧾 {gw.sent.rentManagementSent} rent</b></div>}
+                      {gw.error && <div className="bg-red-50 border border-red-200 p-3 rounded-xl text-xs text-red-700">{gw.error}</div>}
+                      <div className="text-[11px] text-slate-500 bg-emerald-50 p-3 rounded-xl">When linked, Rent Reminder and Full-Payment message windows show <b>📡 Auto-send via WhatsApp API</b> — messages go out from the agency number with human-like spacing. Client replies arrive in 🔔 Notifications.</div>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
                 <h3 className="font-extrabold text-slate-900">Offline & Storage</h3>
                 <div className="mt-3 space-y-2 text-sm">
                   <div className="flex justify-between bg-slate-50 p-3 rounded-xl"><span>Connection</span><b className={online ? "text-emerald-700" : "text-amber-700"}>{online ? "Online" : "Offline"}</b></div>
@@ -3342,6 +3584,7 @@ export default function Home() {
                 <div className="flex justify-between"><span className="text-slate-500">Payment Date</span><b>{receipt.paymentDate}</b></div>
                 <div className="flex justify-between"><span className="text-slate-500">Tenant</span><b>{receipt.tenantName}</b></div>
                 <div className="flex justify-between"><span className="text-slate-500">Plot / House</span><b>{receipt.plotName} • {receipt.houseNo}</b></div>
+                {(() => { const t = tenants.find(x => x.id === receipt.tenantId); return t ? <div className="flex justify-between items-center gap-2"><span className="text-slate-500">Unit</span><span className="flex flex-wrap gap-1 justify-end"><span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${unitTypeCls(unitTypeOf(t))}`}>{unitTypeIcon(unitTypeOf(t))} {unitTypeOf(t)}</span><span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${meterCls(waterTypeOf(t))}`}>💧 {waterTypeOf(t)}</span><span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${meterCls(powerTypeOf(t))}`}>⚡ {powerTypeOf(t)}</span>{hasCaretakerRoom(t) && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-100 text-teal-800">🧑‍🔧 Caretaker room</span>}</span></div> : null; })()}
                 <div className="flex justify-between"><span className="text-slate-500">Phone</span><b>{receipt.phone}</b></div>
                 <div className="flex justify-between"><span className="text-slate-500">For Month</span><b>{monthLabel(receipt.forMonth)}</b></div>
                 <div className="flex justify-between"><span className="text-slate-500">Channel</span><b>{receipt.channel}</b></div>
@@ -3403,6 +3646,7 @@ export default function Home() {
               <div>
                 <h3 className="font-extrabold text-lg text-emerald-800">✅ Full-Payment Message</h3>
                 <p className="text-xs text-slate-500 mt-0.5">{msgTenant.fullName} • {msgTenant.plotName} • House {msgTenant.houseNo} • {msgTenant.phone}</p>
+                <div className="flex flex-wrap gap-1 mt-1"><span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${unitTypeCls(unitTypeOf(msgTenant))}`}>{unitTypeIcon(unitTypeOf(msgTenant))} {unitTypeOf(msgTenant)}</span><span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${meterCls(waterTypeOf(msgTenant))}`}>💧 {waterTypeOf(msgTenant)}</span><span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${meterCls(powerTypeOf(msgTenant))}`}>⚡ {powerTypeOf(msgTenant)}</span>{hasCaretakerRoom(msgTenant) && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-100 text-teal-800">🧑‍🔧 Caretaker room</span>}</div>
                 <span className="inline-block mt-2 bg-emerald-100 text-emerald-700 text-[11px] font-bold px-2 py-1 rounded-full">Fully Paid for {monthLabel(msgPayment?.forMonth || monthFilter)} 🎉</span>
               </div>
               <button onClick={() => { setMsgTenant(null); setMsgPayment(null); }} className="w-8 h-8 rounded-full bg-slate-100 font-bold">×</button>
@@ -3414,6 +3658,7 @@ export default function Home() {
                 <button onClick={() => { navigator.clipboard.writeText(msgText); showToast("Message copied — paste in WhatsApp/SMS"); }} className="bg-slate-900 text-white font-bold py-3 rounded-xl text-sm">📋 Copy Message</button>
                 {msgTenant.phone && <a href={waLink(msgTenant.phone, msgText)} target="_blank" rel="noreferrer" className="bg-green-500 text-white font-bold py-3 rounded-xl text-sm text-center">💬 Send via WhatsApp</a>}
                 {msgTenant.phone && <a href={smsLink(msgTenant.phone, msgText)} className="bg-amber-500 text-[#0F3D2E] font-bold py-3 rounded-xl text-sm text-center">📱 Send via SMS</a>}
+                {gw?.configured && msgTenant.phone && <button disabled={gwSending || !gw.connected} onClick={() => sendViaGateway(msgTenant.phone, msgText, "rent_management", msgTenant.fullName, msgTenant.plotName)} className="bg-[#0F3D2E] text-white font-bold py-3 rounded-xl text-sm disabled:opacity-50">{gwSending ? "Sending…" : gw.connected ? "📡 Auto-send via WhatsApp API" : "📡 API not linked"}</button>}
                 <button onClick={() => { const w = window.open("", "_blank"); if (w) { w.document.write(`<pre style="font-family:sans-serif;padding:20px;white-space:pre-wrap">${msgText.replace(/</g, "&lt;")}</pre>`); w.document.close(); w.print(); } }} className="bg-white border-2 border-slate-300 font-bold py-3 rounded-xl text-sm">🖨 Print Message</button>
               </div>
               <p className="text-[11px] text-slate-400 mt-3 text-center">Tip: Edit the template in Backup & Settings to customize all future messages.</p>
@@ -3430,6 +3675,7 @@ export default function Home() {
               <div>
                 <h3 className="font-extrabold text-lg text-orange-800">⏰ Rent Reminder Message</h3>
                 <p className="text-xs text-slate-500 mt-0.5">{remTenant.fullName} • {remTenant.plotName} • House {remTenant.houseNo} • {remTenant.phone}</p>
+                <div className="flex flex-wrap gap-1 mt-1"><span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${unitTypeCls(unitTypeOf(remTenant))}`}>{unitTypeIcon(unitTypeOf(remTenant))} {unitTypeOf(remTenant)}</span><span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${meterCls(waterTypeOf(remTenant))}`}>💧 {waterTypeOf(remTenant)}</span><span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${meterCls(powerTypeOf(remTenant))}`}>⚡ {powerTypeOf(remTenant)}</span>{hasCaretakerRoom(remTenant) && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-100 text-teal-800">🧑‍🔧 Caretaker room</span>}</div>
                 <span className="inline-block mt-2 bg-orange-100 text-orange-700 text-[11px] font-bold px-2 py-1 rounded-full">Balance for {monthLabel(monthFilter)} — Due {dueDateLabel(remTenant, monthFilter)}</span>
               </div>
               <button onClick={() => setRemTenant(null)} className="w-8 h-8 rounded-full bg-slate-100 font-bold">×</button>
@@ -3442,6 +3688,7 @@ export default function Home() {
                 {remTenant.phone && <a href={telLink(remTenant.phone)} className="bg-slate-900 text-white font-bold py-3 rounded-xl text-sm text-center">📞 Call Tenant</a>}
                 {remTenant.phone && <a href={waLink(remTenant.phone, remText)} target="_blank" rel="noreferrer" className="bg-green-500 text-white font-bold py-3 rounded-xl text-sm text-center">💬 Send via WhatsApp</a>}
                 {remTenant.phone && <a href={smsLink(remTenant.phone, remText)} className="bg-amber-500 text-[#0F3D2E] font-bold py-3 rounded-xl text-sm text-center">📱 Send via SMS</a>}
+                {gw?.configured && remTenant.phone && <button disabled={gwSending || !gw.connected} onClick={() => sendViaGateway(remTenant.phone, remText, "rent_management", remTenant.fullName, remTenant.plotName)} className="bg-[#0F3D2E] text-white font-bold py-3 rounded-xl text-sm disabled:opacity-50" title={gw.connected ? "Auto-send from the agency WhatsApp number" : "Gateway not linked — scan /qr"}>{gwSending ? "Sending…" : gw.connected ? "📡 Auto-send via WhatsApp API" : "📡 API not linked"}</button>}
                 <button onClick={() => { const w = window.open("", "_blank"); if (w) { w.document.write(`<pre style="font-family:sans-serif;padding:20px;white-space:pre-wrap">${remText.replace(/</g, "&lt;")}</pre>`); w.document.close(); w.print(); } }} className="bg-white border-2 border-slate-300 font-bold py-3 rounded-xl text-sm">🖨 Print Reminder</button>
               </div>
               <p className="text-[11px] text-slate-400 mt-3 text-center">Tip: Edit the reminder template in Backup & Settings to customize all future reminders.</p>

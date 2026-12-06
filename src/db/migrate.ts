@@ -21,6 +21,10 @@ export const SCHEMA_SQL: string[] = [
   `ALTER TABLE "plots" ADD COLUMN IF NOT EXISTS "landlord_name" text DEFAULT 'Beavon Atambo'`,
   `ALTER TABLE "plots" ADD COLUMN IF NOT EXISTS "management_fee_percent" integer DEFAULT 10`,
   `ALTER TABLE "plots" ADD COLUMN IF NOT EXISTS "caretaker_pin" text DEFAULT '1234'`,
+  `ALTER TABLE "plots" ADD COLUMN IF NOT EXISTS "caretaker_room" boolean NOT NULL DEFAULT false`,
+  `ALTER TABLE "plots" ADD COLUMN IF NOT EXISTS "caretaker_name" text DEFAULT ''`,
+  `ALTER TABLE "plots" ADD COLUMN IF NOT EXISTS "caretaker_phone" text DEFAULT ''`,
+  `ALTER TABLE "plots" ADD COLUMN IF NOT EXISTS "caretaker_room_notes" text DEFAULT ''`,
 
   // ---------- tenants ----------
   `CREATE TABLE IF NOT EXISTS "tenants" (
@@ -45,6 +49,19 @@ export const SCHEMA_SQL: string[] = [
   `ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "water_bill" integer NOT NULL DEFAULT 0`,
   `ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "penalty_amount" integer NOT NULL DEFAULT 0`,
   `ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "updated_at" timestamptz NOT NULL DEFAULT now()`,
+  // Unit category + utilities + caretaker room — safe defaults for existing tenants
+  `ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "unit_type" text NOT NULL DEFAULT 'Bed Sitter'`,
+  `ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "caretaker_room" boolean NOT NULL DEFAULT false`,
+  `ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "caretaker_room_notes" text DEFAULT ''`,
+  `ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "caretaker_name" text DEFAULT ''`,
+  `ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "caretaker_phone" text DEFAULT ''`,
+  `ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "water_type" text NOT NULL DEFAULT 'Postpaid'`,
+  `ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "water_meter_no" text DEFAULT ''`,
+  `ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "power_type" text NOT NULL DEFAULT 'Prepaid'`,
+  `ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "power_meter_no" text DEFAULT ''`,
+  `UPDATE "tenants" SET "unit_type" = 'Bed Sitter' WHERE "unit_type" IS NULL OR "unit_type" NOT IN ('One Bedroom','Bed Sitter','Single Room','Shop')`,
+  `UPDATE "tenants" SET "water_type" = 'Postpaid' WHERE "water_type" IS NULL OR "water_type" NOT IN ('Prepaid','Postpaid')`,
+  `UPDATE "tenants" SET "power_type" = 'Prepaid' WHERE "power_type" IS NULL OR "power_type" NOT IN ('Prepaid','Postpaid')`,
 
   // ---------- vacant_units ----------
   `CREATE TABLE IF NOT EXISTS "vacant_units" (
@@ -58,6 +75,14 @@ export const SCHEMA_SQL: string[] = [
     "created_at" timestamptz NOT NULL DEFAULT now(),
     "updated_at" timestamptz NOT NULL DEFAULT now()
   )`,
+  `ALTER TABLE "vacant_units" ADD COLUMN IF NOT EXISTS "caretaker_room" boolean NOT NULL DEFAULT false`,
+  `ALTER TABLE "vacant_units" ADD COLUMN IF NOT EXISTS "caretaker_room_notes" text DEFAULT ''`,
+  `ALTER TABLE "vacant_units" ADD COLUMN IF NOT EXISTS "water_type" text NOT NULL DEFAULT 'Postpaid'`,
+  `ALTER TABLE "vacant_units" ADD COLUMN IF NOT EXISTS "water_meter_no" text DEFAULT ''`,
+  `ALTER TABLE "vacant_units" ADD COLUMN IF NOT EXISTS "power_type" text NOT NULL DEFAULT 'Prepaid'`,
+  `ALTER TABLE "vacant_units" ADD COLUMN IF NOT EXISTS "power_meter_no" text DEFAULT ''`,
+  `ALTER TABLE "vacant_units" ALTER COLUMN "unit_type" SET DEFAULT 'Bed Sitter'`,
+  `UPDATE "vacant_units" SET "unit_type" = 'Bed Sitter' WHERE "unit_type" IS NULL OR "unit_type" NOT IN ('One Bedroom','Bed Sitter','Single Room','Shop')`,
 
   // ---------- payments ----------
   `CREATE TABLE IF NOT EXISTS "payments" (
@@ -133,9 +158,9 @@ export const SCHEMA_SQL: string[] = [
 
 /** Columns the code requires — used to report what is missing. */
 export const REQUIRED_COLUMNS: Record<string, string[]> = {
-  plots: ["id", "name", "location", "landlord_bank", "landlord_paybill", "landlord_account", "landlord_name", "management_fee_percent", "caretaker_pin", "created_at"],
-  tenants: ["id", "plot_id", "plot_name", "house_no", "full_name", "phone", "monthly_rent", "security_deposit", "move_in_date", "status", "notice_date", "expected_move_out", "notice_notes", "rent_due_day", "electricity_bill", "water_bill", "penalty_amount", "created_at", "updated_at"],
-  vacant_units: ["id", "plot_name", "house_no", "unit_type", "monthly_rent", "status", "notes", "created_at", "updated_at"],
+  plots: ["id", "name", "location", "landlord_bank", "landlord_paybill", "landlord_account", "landlord_name", "management_fee_percent", "caretaker_pin", "caretaker_room", "caretaker_name", "caretaker_phone", "caretaker_room_notes", "created_at"],
+  tenants: ["id", "plot_id", "plot_name", "house_no", "full_name", "phone", "monthly_rent", "security_deposit", "move_in_date", "status", "notice_date", "expected_move_out", "notice_notes", "rent_due_day", "electricity_bill", "water_bill", "penalty_amount", "unit_type", "caretaker_room", "caretaker_room_notes", "caretaker_name", "caretaker_phone", "water_type", "water_meter_no", "power_type", "power_meter_no", "created_at", "updated_at"],
+  vacant_units: ["id", "plot_name", "house_no", "unit_type", "monthly_rent", "status", "notes", "caretaker_room", "caretaker_room_notes", "water_type", "water_meter_no", "power_type", "power_meter_no", "created_at", "updated_at"],
   payments: ["id", "tenant_id", "plot_name", "house_no", "tenant_name", "phone", "amount", "for_month", "channel", "txn_code", "receipt_code", "payment_date", "notes", "status", "approved_at", "review_note", "created_at"],
   notifications: ["id", "type", "title", "message", "recipient_role", "plot_name", "house_no", "tenant_name", "phone", "amount", "payment_id", "tenant_id", "status", "read_at", "created_at"],
   settings: ["id", "agency_name", "manager_name", "phone", "location", "message_template", "reminder_template", "paybill_bank", "paybill_number", "paybill_account", "paybill_name", "landlord_bank", "landlord_paybill", "landlord_account", "landlord_name", "management_fee_percent", "caretaker_pin", "admin_pin", "landlord_pin", "logo_data", "stamp_data", "updated_at"],

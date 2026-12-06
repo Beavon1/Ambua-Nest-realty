@@ -49,7 +49,7 @@ export const POST = withApi(async (req: NextRequest) => {
   // Restore plots
   if (data.plots?.length) {
     for (const p of data.plots) {
-      await db.insert(plots).values({ id: p.id, name: p.name, location: p.location || "Eldoret", landlordBank: p.landlordBank || "Equity Bank", landlordPaybill: p.landlordPaybill || "247247", landlordAccount: p.landlordAccount || "407352", landlordName: p.landlordName || "Beavon Atambo", managementFeePercent: p.managementFeePercent ?? 10, caretakerPin: p.caretakerPin || "1234" }).onConflictDoNothing();
+      await db.insert(plots).values({ id: p.id, name: p.name, location: p.location || "Eldoret", landlordBank: p.landlordBank || "Equity Bank", landlordPaybill: p.landlordPaybill || "247247", landlordAccount: p.landlordAccount || "407352", landlordName: p.landlordName || "Beavon Atambo", managementFeePercent: p.managementFeePercent ?? 10, caretakerPin: p.caretakerPin || "1234", caretakerRoom: !!p.caretakerRoom, caretakerName: p.caretakerName || "", caretakerPhone: p.caretakerPhone || "", caretakerRoomNotes: p.caretakerRoomNotes || "" }).onConflictDoNothing();
     }
   }
   // Restore tenants
@@ -73,6 +73,15 @@ export const POST = withApi(async (req: NextRequest) => {
         noticeDate: t.noticeDate || "",
         expectedMoveOut: t.expectedMoveOut || "",
         noticeNotes: t.noticeNotes || "",
+        unitType: ["One Bedroom", "Bed Sitter", "Single Room", "Shop"].includes(t.unitType) ? t.unitType : "Bed Sitter",
+        caretakerRoom: !!t.caretakerRoom,
+        caretakerRoomNotes: t.caretakerRoomNotes || "",
+        caretakerName: t.caretakerName || "",
+        caretakerPhone: t.caretakerPhone || "",
+        waterType: t.waterType === "Prepaid" ? "Prepaid" : "Postpaid",
+        waterMeterNo: t.waterMeterNo || "",
+        powerType: t.powerType === "Postpaid" ? "Postpaid" : "Prepaid",
+        powerMeterNo: t.powerMeterNo || "",
       }).onConflictDoNothing();
     }
   }
@@ -102,7 +111,7 @@ export const POST = withApi(async (req: NextRequest) => {
   // Restore vacant units
   if (data.vacantUnits?.length) {
     for (const vu of data.vacantUnits) {
-      await db.insert(vacantUnits).values({ id: vu.id, plotName: vu.plotName, houseNo: vu.houseNo, unitType: vu.unitType || "House", monthlyRent: vu.monthlyRent || 0, status: vu.status || "Ready to Let", notes: vu.notes || "" }).onConflictDoNothing();
+      await db.insert(vacantUnits).values({ id: vu.id, plotName: vu.plotName, houseNo: vu.houseNo, unitType: ["One Bedroom", "Bed Sitter", "Single Room", "Shop"].includes(vu.unitType) ? vu.unitType : "Bed Sitter", monthlyRent: vu.monthlyRent || 0, status: vu.status || "Ready to Let", notes: vu.notes || "", caretakerRoom: !!vu.caretakerRoom, caretakerRoomNotes: vu.caretakerRoomNotes || "", waterType: vu.waterType === "Prepaid" ? "Prepaid" : "Postpaid", waterMeterNo: vu.waterMeterNo || "", powerType: vu.powerType === "Postpaid" ? "Postpaid" : "Prepaid", powerMeterNo: vu.powerMeterNo || "" }).onConflictDoNothing();
     }
   }
   if (data.settings) {

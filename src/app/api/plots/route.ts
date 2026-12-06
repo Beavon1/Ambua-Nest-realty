@@ -26,6 +26,10 @@ export const POST = withApi(async (req: NextRequest) => {
     landlordName: body.landlordName || "Beavon Atambo",
     managementFeePercent: Number(body.managementFeePercent) || 10,
     caretakerPin: body.caretakerPin || "1234",
+    caretakerRoom: body.caretakerRoom === true || body.caretakerRoom === "true",
+    caretakerName: body.caretakerName || "",
+    caretakerPhone: body.caretakerPhone || "",
+    caretakerRoomNotes: body.caretakerRoomNotes || "",
   }).returning();
   return jsonOk(row, 201);
 });
@@ -59,6 +63,10 @@ export const PUT = withApi(async (req: NextRequest) => {
     landlordName: body.landlordName ?? old[0].landlordName ?? "Beavon Atambo",
     managementFeePercent: Number(body.managementFeePercent ?? old[0].managementFeePercent ?? 10) || 0,
     caretakerPin: body.caretakerPin ?? (old[0] as any).caretakerPin ?? "1234",
+    caretakerRoom: body.caretakerRoom === undefined ? ((old[0] as any).caretakerRoom ?? false) : (body.caretakerRoom === true || body.caretakerRoom === "true"),
+    caretakerName: body.caretakerName ?? (old[0] as any).caretakerName ?? "",
+    caretakerPhone: body.caretakerPhone ?? (old[0] as any).caretakerPhone ?? "",
+    caretakerRoomNotes: body.caretakerRoomNotes ?? (old[0] as any).caretakerRoomNotes ?? "",
   }).where(eq(plots.id, body.id)).returning();
   if (oldName && oldName !== name) {
     await db.execute(sql`UPDATE tenants SET plot_name = ${name} WHERE plot_name = ${oldName}`);

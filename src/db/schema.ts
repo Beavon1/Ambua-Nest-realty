@@ -1,4 +1,4 @@
-import { pgTable, uuid, text, integer, timestamp, date } from "drizzle-orm/pg-core";
+import { pgTable, uuid, text, integer, timestamp, boolean } from "drizzle-orm/pg-core";
 
 export const plots = pgTable("plots", {
   id: uuid("id").defaultRandom().primaryKey(),
@@ -10,8 +10,17 @@ export const plots = pgTable("plots", {
   landlordName: text("landlord_name").default("Beavon Atambo"),
   managementFeePercent: integer("management_fee_percent").default(10),
   caretakerPin: text("caretaker_pin").default("1234"),
+  // Plot-level caretaker room
+  caretakerRoom: boolean("caretaker_room").notNull().default(false),
+  caretakerName: text("caretaker_name").default(""),
+  caretakerPhone: text("caretaker_phone").default(""),
+  caretakerRoomNotes: text("caretaker_room_notes").default(""),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
+
+/** Unit categories (required on every unit). Safe default for legacy rows: "Bed Sitter". */
+export const UNIT_TYPES = ["One Bedroom", "Bed Sitter", "Single Room", "Shop"] as const;
+export const METER_TYPES = ["Prepaid", "Postpaid"] as const;
 
 export const tenants = pgTable("tenants", {
   id: uuid("id").defaultRandom().primaryKey(),
@@ -31,6 +40,16 @@ export const tenants = pgTable("tenants", {
   electricityBill: integer("electricity_bill").notNull().default(0),
   waterBill: integer("water_bill").notNull().default(0),
   penaltyAmount: integer("penalty_amount").notNull().default(0),
+  // Unit category + utilities + caretaker room (unit level)
+  unitType: text("unit_type").notNull().default("Bed Sitter"),
+  caretakerRoom: boolean("caretaker_room").notNull().default(false),
+  caretakerRoomNotes: text("caretaker_room_notes").default(""),
+  caretakerName: text("caretaker_name").default(""),
+  caretakerPhone: text("caretaker_phone").default(""),
+  waterType: text("water_type").notNull().default("Postpaid"),
+  waterMeterNo: text("water_meter_no").default(""),
+  powerType: text("power_type").notNull().default("Prepaid"),
+  powerMeterNo: text("power_meter_no").default(""),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });
@@ -39,10 +58,16 @@ export const vacantUnits = pgTable("vacant_units", {
   id: uuid("id").defaultRandom().primaryKey(),
   plotName: text("plot_name").notNull(),
   houseNo: text("house_no").notNull(),
-  unitType: text("unit_type").notNull().default("House"),
+  unitType: text("unit_type").notNull().default("Bed Sitter"),
   monthlyRent: integer("monthly_rent").notNull().default(0),
   status: text("status").notNull().default("Ready to Let"),
   notes: text("notes").default(""),
+  caretakerRoom: boolean("caretaker_room").notNull().default(false),
+  caretakerRoomNotes: text("caretaker_room_notes").default(""),
+  waterType: text("water_type").notNull().default("Postpaid"),
+  waterMeterNo: text("water_meter_no").default(""),
+  powerType: text("power_type").notNull().default("Prepaid"),
+  powerMeterNo: text("power_meter_no").default(""),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });

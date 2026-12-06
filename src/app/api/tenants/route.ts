@@ -1,5 +1,5 @@
 import { db } from "@/db";
-import { tenants, plots } from "@/db/schema";
+import { tenants, plots, UNIT_TYPES, METER_TYPES } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { NextRequest } from "next/server";
 import { withApi, jsonOk, jsonError, readJsonBody } from "@/lib/api-utils";
@@ -38,6 +38,15 @@ function tenantValues(body: any, plotId: string | null) {
     noticeDate: body.noticeDate || "",
     expectedMoveOut: body.expectedMoveOut || "",
     noticeNotes: body.noticeNotes || "",
+    unitType: (UNIT_TYPES as readonly string[]).includes(body.unitType) ? body.unitType : "Bed Sitter",
+    caretakerRoom: body.caretakerRoom === true || body.caretakerRoom === "true" || body.caretakerRoom === 1,
+    caretakerRoomNotes: body.caretakerRoomNotes || "",
+    caretakerName: body.caretakerName || "",
+    caretakerPhone: body.caretakerPhone || "",
+    waterType: (METER_TYPES as readonly string[]).includes(body.waterType) ? body.waterType : "Postpaid",
+    waterMeterNo: body.waterMeterNo || "",
+    powerType: (METER_TYPES as readonly string[]).includes(body.powerType) ? body.powerType : "Prepaid",
+    powerMeterNo: body.powerMeterNo || "",
   };
 }
 
