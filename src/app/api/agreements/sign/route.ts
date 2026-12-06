@@ -59,7 +59,7 @@ export const POST = withApi(async (req: NextRequest) => {
   } else return jsonError("id or token required", 400);
   if (a.status === "Voided") return jsonError("Agreement is voided", 410);
   // Public (token) requests are never Admin, even without an x-role header
-  const isAdmin = role === "admin" && !viaToken;
+  const isAdmin = role === "admin" && !viaToken && (req.headers.get("x-role") || "").toLowerCase() === "admin";
   const now = new Date();
   const patch: any = { updatedAt: now };
   const notify = async (recipientRole: "admin" | "caretaker" | "landlord", title: string, message: string) => {
@@ -111,6 +111,25 @@ export const POST = withApi(async (req: NextRequest) => {
     if (body.caretakerName) patch.caretakerName = String(body.caretakerName).trim().slice(0, 80);
     patch.status = deriveStatus({ ...a, ...patch });
     return finish();
+  }
+
+  /* ---------------- 3a. ADMIN APPROVAL — automatic official stamp + routing ---------------- */
+  if (party === "approve" || (party === "agent" && isTrue(body.auto)) ) {
+    if (!isAdmin) return jsonError("Only Admin/Manager can approve & stamp", 403);
+    if (!tenantHasExecuted(a)) return jsonError("The tenant must execute the agreement first", 409);
+    const already = agentHasStamped(a);
+    if (already && !isTrue(body.restamp)) {
+      // Already stamped → just make sure it is routed; no duplicate stamp.
+      return finish({ alreadyStamped: true, routedToLandlord: true });
+    }
+    patch.agentStampedAt = now;
+    patch.agentName = String(body.agentName || a.agentName || "").slice(0, 80);
+    if (isDataUrl(body.signature)) patch.agentSignature = body.signature;
+    patch.status = deriveStatus({ ...a, ...patch });
+    await notify("landlord", `🔏 STAMPED & APPROVED — ${a.refNo} awaits your one-tap approval`, `${a.plotName} — House ${a.houseNo}, tenant ${a.tenantName}. Ambua Nest Realty applied the official stamp (${a.refNo}). Open your Landlord view → Agreements → ✅ Approved and tap "Approved".`);
+    await notify("caretaker", `🔏 ${a.refNo} stamped & approved by Admin`, `${a.plotName} — House ${a.houseNo}. Awaiting Landlord one-tap approval.`);
+    await notify("admin", `🔏 ${a.refNo} stamped & routed to Landlord`, `Official stamp applied ${now.toLocaleString("en-KE")} • forwarded to ${a.landlordName || "the Landlord"}'s dashboard.`);
+    return finish({ stamped: true, routedToLandlord: true, agentName: patch.agentName, agentStampedAt: now });
   }
 
   /* ---------------- 3. AGENT — one tap stamp, then route to Landlord ---------------- */

@@ -19,7 +19,7 @@ const ACTION_TO_STATUS: Record<string, string> = {
 };
 
 export const POST = withApi(async (req: NextRequest) => {
-  denyRoles(req, ["caretaker", "landlord"], "approving or rejecting payments");
+  denyRoles(req, ["caretaker", "landlord", "tenant"], "approving or rejecting payments");
   const body = await readJsonBody(req);
   if (!body.id) return jsonError("id required", 400);
   if (String(body.id).startsWith("temp-")) return jsonError("This entry has not synced to the cloud yet — sync first, then approve.", 409);

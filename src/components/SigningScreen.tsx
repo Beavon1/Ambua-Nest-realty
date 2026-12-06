@@ -95,12 +95,19 @@ export default function SigningScreen({ token }: { token: string }) {
                   <h1 className="font-extrabold text-lg text-slate-900">Residential Tenancy Agreement {a.refNo}</h1>
                   <p className="text-xs text-slate-500">House {a.houseNo} • {a.plotName} • {a.unitType} • Rent KSh {Number(a.monthlyRent).toLocaleString("en-KE")}/mo</p>
                   <span className="inline-block mt-1.5 text-[10px] font-extrabold bg-slate-900 text-white px-2 py-1 rounded-full">{a.status}</span>
+                  <span className="ml-2 inline-block text-[10px] font-extrabold bg-emerald-100 text-emerald-800 px-2 py-1 rounded-full" title="Terms are fixed; you only execute this agreement">🔒 SIGN-ONLY VIEW — terms &amp; condition photos are fixed</span>
                 </div>
                 <div className="flex gap-2"><a href={pdfHref} className="text-xs font-bold bg-emerald-600 text-white px-3 py-2 rounded-lg">⬇ Download PDF (A4)</a><button onClick={() => window.print()} className="text-xs font-bold bg-slate-900 text-white px-3 py-2 rounded-lg">🖨 Print</button></div>
               </div>
             </div>
 
             <div id="agreement-print"><AgreementDocument a={a} logoSrc="/brand/logo.png" stampSrc="/brand/stamp.png" photos={photos} approvals={approvals} /></div>
+
+            {party === "tenant" && (
+              <div className="bg-sky-50 border border-sky-200 rounded-xl p-3 no-print text-xs text-sky-900">
+                <b>This link is for signing only.</b> You cannot change the contract clauses, rent, unit or other details here — the terms and the Move-In / Move-Out condition photos are shown exactly as recorded by Ambua Nest Realty. If something is wrong, contact the agency before signing.
+              </div>
+            )}
 
             {party === "tenant" && photos.length > 0 && (
               <div className="no-print">

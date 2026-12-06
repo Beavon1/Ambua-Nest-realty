@@ -35,7 +35,7 @@ export const GET = withApi(async (req: NextRequest) => {
 
 /** POST /api/agreements — create (Admin or Caretaker for their plot). Pre-fills from tenant, plot & settings. */
 export const POST = withApi(async (req: NextRequest) => {
-  const role = denyRoles(req, ["landlord"], "creating agreements");
+  const role = denyRoles(req, ["landlord", "tenant"], "creating agreements");
   const body = await readJsonBody(req);
   if (!body.tenantId) return jsonError("tenantId required", 400);
   const t = (await db.select().from(tenants).where(eq(tenants.id, body.tenantId)))[0] as any;
@@ -85,7 +85,7 @@ const EDITABLE = ["unitType", "building", "town", "agreementDate", "startDate", 
 
 /** PUT /api/agreements — edit party/terms (Admin; Caretaker may fix tenant ID/phone & caretaker name before tenant signs). Void: { id, action: "void" } Admin only. */
 export const PUT = withApi(async (req: NextRequest) => {
-  const role = denyRoles(req, ["landlord"], "editing agreements");
+  const role = denyRoles(req, ["landlord", "tenant"], "editing agreements");
   const body = await readJsonBody(req);
   if (!body.id) return jsonError("id required", 400);
   const cur = (await db.select().from(agreements).where(eq(agreements.id, body.id)))[0] as any;
@@ -111,7 +111,7 @@ export const PUT = withApi(async (req: NextRequest) => {
 
 /** DELETE /api/agreements?id= — Admin only, drafts/unsigned only */
 export const DELETE = withApi(async (req: NextRequest) => {
-  denyRoles(req, ["caretaker", "landlord"], "deleting agreements");
+  denyRoles(req, ["caretaker", "landlord", "tenant"], "deleting agreements");
   const { searchParams } = new URL(req.url);
   const id = searchParams.get("id");
   if (!id) return jsonError("id required", 400);

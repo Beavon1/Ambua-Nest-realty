@@ -12,7 +12,7 @@ export const GET = withApi(async () => {
 });
 
 export const POST = withApi(async (req: NextRequest) => {
-  denyRoles(req, ["caretaker", "landlord"], "adding plots");
+  denyRoles(req, ["caretaker", "landlord", "tenant"], "adding plots");
   const body = await readJsonBody(req);
   const name = (body.name || "").trim();
   if (!name) return jsonError("Plot name required", 400);
@@ -38,7 +38,7 @@ export const POST = withApi(async (req: NextRequest) => {
 });
 
 export const DELETE = withApi(async (req: NextRequest) => {
-  denyRoles(req, ["caretaker", "landlord"], "deleting plots");
+  denyRoles(req, ["caretaker", "landlord", "tenant"], "deleting plots");
   const { searchParams } = new URL(req.url);
   const id = searchParams.get("id");
   const name = searchParams.get("name");
@@ -49,7 +49,7 @@ export const DELETE = withApi(async (req: NextRequest) => {
 });
 
 export const PUT = withApi(async (req: NextRequest) => {
-  denyRoles(req, ["caretaker", "landlord"], "editing plots");
+  denyRoles(req, ["caretaker", "landlord", "tenant"], "editing plots");
   const body = await readJsonBody(req);
   if (!body.id) return jsonError("id required", 400);
   if (!body.name?.trim()) return jsonError("Plot name required", 400);

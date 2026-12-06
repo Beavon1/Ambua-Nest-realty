@@ -52,7 +52,7 @@ function tenantValues(body: any, plotId: string | null) {
 }
 
 export const POST = withApi(async (req: NextRequest) => {
-  const role = denyRoles(req, ["landlord"], "adding tenants");
+  const role = denyRoles(req, ["landlord", "tenant"], "adding tenants");
   const body = await readJsonBody(req);
   if (!body.plotName || !body.houseNo || !body.fullName) {
     return jsonError("Plot, House No and Full Name required", 400);
@@ -73,7 +73,7 @@ export const POST = withApi(async (req: NextRequest) => {
 const CARETAKER_EDITABLE = ["unitType", "waterType", "waterMeterNo", "powerType", "powerMeterNo"] as const;
 
 export const PUT = withApi(async (req: NextRequest) => {
-  const role = denyRoles(req, ["landlord"], "editing tenants");
+  const role = denyRoles(req, ["landlord", "tenant"], "editing tenants");
   const body = await readJsonBody(req);
   if (!body.id) return jsonError("id required", 400);
   if (String(body.id).startsWith("temp-")) return jsonError("Tenant not yet synced to cloud — sync first", 409);
@@ -116,7 +116,7 @@ export const PUT = withApi(async (req: NextRequest) => {
 });
 
 export const DELETE = withApi(async (req: NextRequest) => {
-  denyRoles(req, ["caretaker", "landlord"], "deleting tenants");
+  denyRoles(req, ["caretaker", "landlord", "tenant"], "deleting tenants");
   const { searchParams } = new URL(req.url);
   const id = searchParams.get("id");
   if (!id) return jsonError("id required", 400);

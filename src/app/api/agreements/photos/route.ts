@@ -43,7 +43,7 @@ function approvalSummary(a: any) {
  * { agreementId, stage, imageData, caption?, originalFileDate?, originalFileName?, deviceStampText?, uploaderName? }
  */
 export const POST = withApi(async (req: NextRequest) => {
-  const role = denyRoles(req, ["landlord"], "uploading condition photos");
+  const role = denyRoles(req, ["landlord", "tenant"], "uploading condition photos");
   const body = await readJsonBody(req);
   const { a } = await loadAgreement(req, body);
   if (!a) return jsonError("Agreement not found", 404);
@@ -79,7 +79,7 @@ export const PUT = withApi(async () => jsonError("Condition photos are immutable
 
 /** DELETE /api/agreements/photos?id=… — Admin only, and ONLY while the stage is not yet approved by the tenant. */
 export const DELETE = withApi(async (req: NextRequest) => {
-  denyRoles(req, ["caretaker", "landlord"], "removing condition photos");
+  denyRoles(req, ["caretaker", "landlord", "tenant"], "removing condition photos");
   const id = new URL(req.url).searchParams.get("id") || "";
   if (!id) return jsonError("id required", 400);
   const ph = (await db.select().from(agreementPhotos).where(eq(agreementPhotos.id, id)))[0] as any;

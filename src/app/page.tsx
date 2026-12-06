@@ -305,6 +305,8 @@ export default function Home() {
   const [unitEditForm, setUnitEditForm] = useState({ unitType: DEFAULT_UNIT_TYPE, waterType: DEFAULT_WATER_TYPE, waterMeterNo: "", powerType: DEFAULT_POWER_TYPE, powerMeterNo: "" });
   const [vacateReqTenant, setVacateReqTenant] = useState<Tenant | null>(null);
   const [vacateReqForm, setVacateReqForm] = useState({ vacateDate: "", notes: "" });
+  // Caretaker sub-tabs: entries & onboarding | house photos | agreements
+  const [caretakerTab, setCaretakerTab] = useState<"work" | "photos" | "agreements">("work");
   const [unlockedCaretakers, setUnlockedCaretakers] = useState<Record<string, boolean>>({});
   const [pinInput, setPinInput] = useState("");
   const [pinPlot, setPinPlot] = useState<string | null>(null);
@@ -2054,6 +2056,7 @@ export default function Home() {
               { id: "landlord", label: "👑 Landlord View", desc: "Read-only portal" },
               { id: "money", label: "💵 Money Collected", desc: `${fmt(moneyTotals.approved)} approved` },
               { id: "agreements", label: "📝 Agreements", desc: "View • sign • download" },
+              { id: "approved", label: "✅ Approved", desc: "One-tap landlord approvals" },
             ] as { id: Tab; label: string; desc: string }[]).map(t => (
               <button key={t.id} onClick={() => setActiveTab(t.id)} className={`shrink-0 text-left px-4 py-3 rounded-2xl border-2 transition ${activeTab === t.id ? "bg-[#0F3D2E] text-white border-[#0F3D2E] shadow-lg" : "bg-white text-slate-700 border-slate-200 hover:border-emerald-300"}`}>
                 <div className="font-bold text-sm">{t.label}</div>
@@ -2073,6 +2076,7 @@ export default function Home() {
             { id: "money", label: "💵 Money Collected", desc: `${fmt(moneyTotals.approved)} approved` },
             { id: "vacant", label: "🏚️ Vacant Units", desc: `${vacantUnits.length} vacant` },
             { id: "agreements", label: "📝 Agreements", desc: "Tenancy agreements & signing" },
+            { id: "approved", label: "✅ Approved", desc: "Landlord sign-off queue" },
             { id: "plots", label: "🏢 Plots", desc: `${plots.length} plots` },
             { id: "landlord", label: "👑 Landlord View", desc: "Read-only portal" },
             { id: "backup", label: "⚙️ Backup & Settings", desc: "Export / Import" },
@@ -2864,6 +2868,12 @@ export default function Home() {
               </div>
             </div>
 
+            <div className="flex gap-2 flex-wrap">
+              {([["work", "🧾 Entries & Onboarding"], ["photos", "📷 House Photos"], ["agreements", "📝 Agreements"]] as const).map(([id, label]) => (
+                <button key={id} onClick={() => setCaretakerTab(id)} className={`text-sm font-extrabold px-4 py-2.5 rounded-xl border-2 ${caretakerTab === id ? "bg-[#0F3D2E] text-white border-[#0F3D2E]" : "bg-white text-slate-700 border-slate-200"}`}>{label}</button>
+              ))}
+            </div>
+
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
               <div className="bg-white rounded-2xl border border-slate-200 p-4"><div className="text-[11px] font-bold uppercase text-slate-400">Units (Active)</div><div className="text-2xl font-extrabold mt-1">{caretakerStats.units}</div></div>
               <div className="bg-amber-50 rounded-2xl border border-amber-200 p-4"><div className="text-[11px] font-bold uppercase text-amber-600">Expected ({monthLabel(monthFilter)})</div><div className="text-2xl font-extrabold mt-1">{fmt(caretakerStats.expected)}</div></div>
@@ -2871,14 +2881,14 @@ export default function Home() {
               <div className="bg-red-50 rounded-2xl border border-red-200 p-4"><div className="text-[11px] font-bold uppercase text-red-500">Balance</div><div className="text-2xl font-extrabold mt-1 text-red-700">{fmt(caretakerStats.balance)}</div></div>
             </div>
 
-            {notifs.length > 0 && (
+            {caretakerTab === "work" && notifs.length > 0 && (
               <div className="bg-white rounded-2xl border border-sky-200 p-4 shadow-sm">
                 <div className="flex items-center justify-between"><h4 className="font-extrabold text-slate-900 text-sm">🔔 Decisions from Admin for {caretakerPlot} <span className="ml-1 text-[10px] bg-sky-100 text-sky-800 px-2 py-0.5 rounded-full">{notifUnread} new</span></h4><button onClick={markAllNotifsRead} className="text-[11px] font-bold bg-slate-100 px-2.5 py-1.5 rounded-lg">Mark all read</button></div>
                 <div className="mt-2 space-y-1.5 max-h-48 overflow-y-auto">{notifs.slice(0, 8).map(n => <div key={n.id} className={`text-xs rounded-lg px-3 py-2 border ${n.status === "unread" ? "bg-amber-50 border-amber-200" : "bg-slate-50 border-slate-100"}`}><div className="font-bold">{n.title}</div><div className="text-slate-600">{n.message}</div></div>)}</div>
               </div>
             )}
 
-            <div className="grid lg:grid-cols-2 gap-4">
+            <div className={`grid lg:grid-cols-2 gap-4 ${caretakerTab === "work" ? "" : "hidden"}`}>
               {/* Caretaker payment submission → Admin approval */}
               <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
                 <h3 className="font-extrabold text-slate-900 text-lg">💳 Submit M-Pesa Payment — {caretakerPlot}</h3>
@@ -2973,7 +2983,7 @@ export default function Home() {
             </div>
 
             {/* Available units + Caretaker onboarding */}
-            {(() => {
+            {caretakerTab === "work" && (() => {
               const vacantHere = vacantUnits.filter(v => v.plotName === caretakerPlot);
               const vacatedTenants = caretakerTenants.filter(t => (t.status === "Vacant" || t.status === "Vacated") && !vacantHere.some(v => v.houseNo.toLowerCase() === t.houseNo.toLowerCase()));
               const available = vacantHere.length + vacatedTenants.length;
@@ -3019,10 +3029,15 @@ export default function Home() {
             })()}
 
             {/* Agreements for this plot — caretaker can draft, witness, upload scans, print/download */}
+            <div className={caretakerTab === "photos" ? "" : "hidden"}>
+              <AgreementPanel role="caretaker" plotScope={caretakerPlot} photosOnly tenants={tenants as any} settings={{ agencyName: settings.agencyName, managerName: settings.managerName, phone: settings.phone }} logoSrc={logoSrc} stampSrc={stampSrc} showToast={showToast} waLink={waLink} />
+            </div>
+            <div className={caretakerTab === "agreements" ? "" : "hidden"}>
             <AgreementPanel role="caretaker" plotScope={caretakerPlot} tenants={tenants as any} settings={{ agencyName: settings.agencyName, managerName: settings.managerName, phone: settings.phone }} logoSrc={logoSrc} stampSrc={stampSrc} showToast={showToast} waLink={waLink} />
+            </div>
 
             {/* This plot's tenants (isolated) */}
-            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+            <div className={`bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden ${caretakerTab === "work" ? "" : "hidden"}`}>
               <div className="p-4 border-b border-slate-100"><h3 className="font-extrabold text-slate-900">Tenants in {caretakerPlot} ({caretakerTenants.length})</h3><p className="text-xs text-slate-500">Only this plot — other plots hidden.</p></div>
               <div className="overflow-x-auto">
                 <table className="w-full text-sm min-w-[700px]">
@@ -3056,6 +3071,13 @@ export default function Home() {
                 </table>
               </div>
             </div>
+          </div>
+        )}
+
+        {/* ✅ APPROVED TAB — landlord one-tap approval queue (also visible to Admin) */}
+        {activeTab === "approved" && (
+          <div className="mt-4 pb-10">
+            <AgreementPanel role={roleMode.type === "landlord" ? "landlord" : "admin"} plotScope={roleMode.type === "landlord" && landlordPlot !== "all" ? landlordPlot : null} tenants={tenants as any} settings={{ agencyName: settings.agencyName, managerName: settings.managerName, phone: settings.phone }} logoSrc={logoSrc} stampSrc={stampSrc} showToast={showToast} waLink={waLink} approvedOnly />
           </div>
         )}
 

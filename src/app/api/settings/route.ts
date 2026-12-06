@@ -39,7 +39,7 @@ export const GET = withApi(async () => {
 });
 
 export const PUT = withApi(async (req: NextRequest) => {
-  denyRoles(req, ["caretaker", "landlord"], "changing settings");
+  denyRoles(req, ["caretaker", "landlord", "tenant"], "changing settings");
   const body = await readJsonBody(req);
   const existing = await db.select().from(settings).where(eq(settings.id, 1));
   const prev: any = existing[0] || {};

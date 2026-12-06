@@ -32,7 +32,7 @@ export const GET = withApi(async () => {
 });
 
 export const POST = withApi(async (req: NextRequest) => {
-  denyRoles(req, ["caretaker", "landlord"], "restoring backups");
+  denyRoles(req, ["caretaker", "landlord", "tenant"], "restoring backups");
   const body = await readJsonBody(req);
   // body can be { plots, tenants, payments, settings } or { data: {...} }
   const data = body.data || body;
@@ -158,7 +158,7 @@ export const POST = withApi(async (req: NextRequest) => {
 });
 
 export const DELETE = withApi(async (req: NextRequest) => {
-  denyRoles(req, ["caretaker", "landlord"], "resetting data");
+  denyRoles(req, ["caretaker", "landlord", "tenant"], "resetting data");
   await db.delete(notifications);
   await db.delete(payments);
   await db.delete(tenants);

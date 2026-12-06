@@ -12,7 +12,7 @@ export const GET = withApi(async () => {
 });
 
 export const POST = withApi(async (req: NextRequest) => {
-  const role = denyRoles(req, ["landlord"], "recording payments");
+  const role = denyRoles(req, ["landlord", "tenant"], "recording payments");
   const body = await readJsonBody(req);
   if (!body.tenantId && !body.tenantName) return jsonError("Tenant required", 400);
   if (!body.amount || Number(body.amount) <= 0) return jsonError("Valid amount required", 400);
@@ -89,7 +89,7 @@ export const POST = withApi(async (req: NextRequest) => {
 });
 
 export const PUT = withApi(async (req: NextRequest) => {
-  denyRoles(req, ["caretaker", "landlord"], "editing payments");
+  denyRoles(req, ["caretaker", "landlord", "tenant"], "editing payments");
   const body = await readJsonBody(req);
   if (!body.id) return jsonError("id required", 400);
   if (!body.amount || Number(body.amount) <= 0) return jsonError("Valid amount required", 400);
@@ -142,7 +142,7 @@ export const PUT = withApi(async (req: NextRequest) => {
 });
 
 export const DELETE = withApi(async (req: NextRequest) => {
-  denyRoles(req, ["caretaker", "landlord"], "deleting payments");
+  denyRoles(req, ["caretaker", "landlord", "tenant"], "deleting payments");
   const { searchParams } = new URL(req.url);
   const id = searchParams.get("id");
   if (!id) return jsonError("id required", 400);

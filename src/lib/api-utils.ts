@@ -26,16 +26,24 @@ export async function readJsonBody<T = any>(req: NextRequest): Promise<T> {
   }
 }
 
-/** Role sent by the client as `x-role` (admin | caretaker | landlord). Defaults to admin for legacy clients. */
-export type ClientRole = "admin" | "caretaker" | "landlord";
+/**
+ * Role sent by the client as `x-role`: admin | caretaker | landlord | tenant.
+ * An ABSENT header is reported as "anonymous" so write routes can refuse it;
+ * read routes that never call roleOf are unaffected.
+ */
+export type ClientRole = "admin" | "caretaker" | "landlord" | "tenant";
 export function roleOf(req: NextRequest): ClientRole {
-  const r = (req.headers.get("x-role") || "admin").toLowerCase();
-  return r === "caretaker" || r === "landlord" ? r : "admin";
+  const raw = (req.headers.get("x-role") || "").toLowerCase().trim();
+  if (raw === "admin" || raw === "caretaker" || raw === "landlord" || raw === "tenant") return raw;
+  return "tenant"; // unset/unknown → least privilege (no writes, no approvals)
 }
 /** Throw 403 if the caller's role is in `blocked`. */
 export function denyRoles(req: NextRequest, blocked: ClientRole[], what: string) {
   const r = roleOf(req);
-  if (blocked.includes(r)) throw new ApiError(`${r === "landlord" ? "Landlord view is read-only" : "Caretakers are not allowed"} — ${what} requires Admin/Manager.`, 403);
+  if (blocked.includes(r)) {
+    const who = r === "landlord" ? "Landlord view is read-only" : r === "caretaker" ? "Caretakers are not allowed" : "This request is not authorised";
+    throw new ApiError(`${who} — ${what} requires Admin/Manager.`, 403);
+  }
   return r;
 }
 
