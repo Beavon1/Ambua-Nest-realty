@@ -26,6 +26,19 @@ export async function readJsonBody<T = any>(req: NextRequest): Promise<T> {
   }
 }
 
+/** Role sent by the client as `x-role` (admin | caretaker | landlord). Defaults to admin for legacy clients. */
+export type ClientRole = "admin" | "caretaker" | "landlord";
+export function roleOf(req: NextRequest): ClientRole {
+  const r = (req.headers.get("x-role") || "admin").toLowerCase();
+  return r === "caretaker" || r === "landlord" ? r : "admin";
+}
+/** Throw 403 if the caller's role is in `blocked`. */
+export function denyRoles(req: NextRequest, blocked: ClientRole[], what: string) {
+  const r = roleOf(req);
+  if (blocked.includes(r)) throw new ApiError(`${r === "landlord" ? "Landlord view is read-only" : "Caretakers are not allowed"} — ${what} requires Admin/Manager.`, 403);
+  return r;
+}
+
 export class ApiError extends Error {
   status: number;
   constructor(message: string, status = 400) {

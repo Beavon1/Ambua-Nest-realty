@@ -2,7 +2,7 @@ import { db } from "@/db";
 import { settings } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { NextRequest } from "next/server";
-import { withApi, jsonOk, readJsonBody } from "@/lib/api-utils";
+import { withApi, jsonOk, readJsonBody, denyRoles } from "@/lib/api-utils";
 
 export const dynamic = "force-dynamic";
 
@@ -39,6 +39,7 @@ export const GET = withApi(async () => {
 });
 
 export const PUT = withApi(async (req: NextRequest) => {
+  denyRoles(req, ["caretaker", "landlord"], "changing settings");
   const body = await readJsonBody(req);
   const existing = await db.select().from(settings).where(eq(settings.id, 1));
   const prev: any = existing[0] || {};

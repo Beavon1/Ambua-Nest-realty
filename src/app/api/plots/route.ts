@@ -2,7 +2,7 @@ import { db } from "@/db";
 import { plots } from "@/db/schema";
 import { eq, sql } from "drizzle-orm";
 import { NextRequest } from "next/server";
-import { withApi, jsonOk, jsonError, readJsonBody } from "@/lib/api-utils";
+import { withApi, jsonOk, jsonError, readJsonBody, denyRoles } from "@/lib/api-utils";
 
 export const dynamic = "force-dynamic";
 
@@ -12,6 +12,7 @@ export const GET = withApi(async () => {
 });
 
 export const POST = withApi(async (req: NextRequest) => {
+  denyRoles(req, ["caretaker", "landlord"], "adding plots");
   const body = await readJsonBody(req);
   const name = (body.name || "").trim();
   if (!name) return jsonError("Plot name required", 400);
@@ -35,6 +36,7 @@ export const POST = withApi(async (req: NextRequest) => {
 });
 
 export const DELETE = withApi(async (req: NextRequest) => {
+  denyRoles(req, ["caretaker", "landlord"], "deleting plots");
   const { searchParams } = new URL(req.url);
   const id = searchParams.get("id");
   const name = searchParams.get("name");
@@ -45,6 +47,7 @@ export const DELETE = withApi(async (req: NextRequest) => {
 });
 
 export const PUT = withApi(async (req: NextRequest) => {
+  denyRoles(req, ["caretaker", "landlord"], "editing plots");
   const body = await readJsonBody(req);
   if (!body.id) return jsonError("id required", 400);
   if (!body.name?.trim()) return jsonError("Plot name required", 400);

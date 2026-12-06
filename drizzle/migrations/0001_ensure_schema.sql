@@ -54,6 +54,13 @@ ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "power_meter_no" text DEFAULT '';
 UPDATE "tenants" SET "unit_type" = 'Bed Sitter' WHERE "unit_type" IS NULL OR "unit_type" NOT IN ('One Bedroom','Bed Sitter','Single Room','Shop');
 UPDATE "tenants" SET "water_type" = 'Postpaid' WHERE "water_type" IS NULL OR "water_type" NOT IN ('Prepaid','Postpaid');
 UPDATE "tenants" SET "power_type" = 'Prepaid' WHERE "power_type" IS NULL OR "power_type" NOT IN ('Prepaid','Postpaid');
+ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "onboarded_by" text NOT NULL DEFAULT 'admin';
+ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "vacate_request_status" text NOT NULL DEFAULT '';
+ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "vacate_request_date" text DEFAULT '';
+ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "vacate_request_notes" text DEFAULT '';
+ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "vacate_requested_by" text DEFAULT '';
+ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "vacate_requested_at" timestamptz;
+ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "vacate_review_note" text DEFAULT '';
 CREATE TABLE IF NOT EXISTS "vacant_units" (
     "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     "plot_name" text NOT NULL,
@@ -94,6 +101,10 @@ ALTER TABLE "payments" ADD COLUMN IF NOT EXISTS "notes" text DEFAULT '';
 ALTER TABLE "payments" ADD COLUMN IF NOT EXISTS "status" text NOT NULL DEFAULT 'Approved';
 ALTER TABLE "payments" ADD COLUMN IF NOT EXISTS "approved_at" timestamptz;
 ALTER TABLE "payments" ADD COLUMN IF NOT EXISTS "review_note" text DEFAULT '';
+ALTER TABLE "payments" ADD COLUMN IF NOT EXISTS "payer_phone" text DEFAULT '';
+ALTER TABLE "payments" ADD COLUMN IF NOT EXISTS "paid_time" text DEFAULT '';
+ALTER TABLE "payments" ADD COLUMN IF NOT EXISTS "mpesa_message" text DEFAULT '';
+ALTER TABLE "payments" ADD COLUMN IF NOT EXISTS "submitted_by" text NOT NULL DEFAULT 'admin';
 UPDATE "payments" SET "approved_at" = COALESCE("approved_at", "created_at") WHERE "status" = 'Approved' AND "approved_at" IS NULL;
 CREATE TABLE IF NOT EXISTS "notifications" (
     "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),

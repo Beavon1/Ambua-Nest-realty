@@ -2,7 +2,7 @@ import { db } from "@/db";
 import { vacantUnits, plots, UNIT_TYPES, METER_TYPES } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { NextRequest } from "next/server";
-import { withApi, jsonOk, jsonError, readJsonBody } from "@/lib/api-utils";
+import { withApi, jsonOk, jsonError, readJsonBody, denyRoles } from "@/lib/api-utils";
 
 export const dynamic = "force-dynamic";
 
@@ -38,6 +38,7 @@ function values(body: any) {
 }
 
 export const POST = withApi(async (req: NextRequest) => {
+  denyRoles(req, ["landlord"], "changing vacant units");
   const body = await readJsonBody(req);
   if (!body.plotName || !body.houseNo) return jsonError("Plot and House/Unit Code required", 400);
   await ensurePlot(body.plotName);
@@ -46,6 +47,7 @@ export const POST = withApi(async (req: NextRequest) => {
 });
 
 export const PUT = withApi(async (req: NextRequest) => {
+  denyRoles(req, ["landlord"], "changing vacant units");
   const body = await readJsonBody(req);
   if (!body.id) return jsonError("id required", 400);
   if (!body.plotName || !body.houseNo) return jsonError("Plot and House/Unit Code required", 400);
@@ -56,6 +58,7 @@ export const PUT = withApi(async (req: NextRequest) => {
 });
 
 export const DELETE = withApi(async (req: NextRequest) => {
+  denyRoles(req, ["landlord"], "changing vacant units");
   const { searchParams } = new URL(req.url);
   const id = searchParams.get("id");
   if (!id) return jsonError("id required", 400);

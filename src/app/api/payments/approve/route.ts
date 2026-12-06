@@ -2,7 +2,7 @@ import { db } from "@/db";
 import { payments, notifications } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { NextRequest } from "next/server";
-import { withApi, jsonOk, jsonError, readJsonBody } from "@/lib/api-utils";
+import { withApi, jsonOk, jsonError, readJsonBody, denyRoles } from "@/lib/api-utils";
 
 export const dynamic = "force-dynamic";
 
@@ -19,6 +19,7 @@ const ACTION_TO_STATUS: Record<string, string> = {
 };
 
 export const POST = withApi(async (req: NextRequest) => {
+  denyRoles(req, ["caretaker", "landlord"], "approving or rejecting payments");
   const body = await readJsonBody(req);
   if (!body.id) return jsonError("id required", 400);
   if (String(body.id).startsWith("temp-")) return jsonError("This entry has not synced to the cloud yet — sync first, then approve.", 409);

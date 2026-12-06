@@ -2,7 +2,7 @@ import { db } from "@/db";
 import { plots, tenants, payments, settings, vacantUnits, notifications } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { NextRequest, NextResponse } from "next/server";
-import { withApi, jsonError, readJsonBody } from "@/lib/api-utils";
+import { withApi, jsonError, readJsonBody, denyRoles } from "@/lib/api-utils";
 
 export const dynamic = "force-dynamic";
 
@@ -32,6 +32,7 @@ export const GET = withApi(async () => {
 });
 
 export const POST = withApi(async (req: NextRequest) => {
+  denyRoles(req, ["caretaker", "landlord"], "restoring backups");
   const body = await readJsonBody(req);
   // body can be { plots, tenants, payments, settings } or { data: {...} }
   const data = body.data || body;
@@ -82,6 +83,12 @@ export const POST = withApi(async (req: NextRequest) => {
         waterMeterNo: t.waterMeterNo || "",
         powerType: t.powerType === "Postpaid" ? "Postpaid" : "Prepaid",
         powerMeterNo: t.powerMeterNo || "",
+        onboardedBy: t.onboardedBy || "admin",
+        vacateRequestStatus: t.vacateRequestStatus || "",
+        vacateRequestDate: t.vacateRequestDate || "",
+        vacateRequestNotes: t.vacateRequestNotes || "",
+        vacateRequestedBy: t.vacateRequestedBy || "",
+        vacateReviewNote: t.vacateReviewNote || "",
       }).onConflictDoNothing();
     }
   }
@@ -105,6 +112,10 @@ export const POST = withApi(async (req: NextRequest) => {
         status: pay.status || "Approved",
         approvedAt: pay.approvedAt ? new Date(pay.approvedAt) : null,
         reviewNote: pay.reviewNote || "",
+        payerPhone: pay.payerPhone || "",
+        paidTime: pay.paidTime || "",
+        mpesaMessage: pay.mpesaMessage || "",
+        submittedBy: pay.submittedBy || "admin",
       }).onConflictDoNothing();
     }
   }
@@ -146,7 +157,8 @@ export const POST = withApi(async (req: NextRequest) => {
   return NextResponse.json({ ok: true, restored: { plots: data.plots?.length || 0, tenants: data.tenants?.length || 0, payments: data.payments?.length || 0, vacantUnits: data.vacantUnits?.length || 0 } });
 });
 
-export const DELETE = withApi(async () => {
+export const DELETE = withApi(async (req: NextRequest) => {
+  denyRoles(req, ["caretaker", "landlord"], "resetting data");
   await db.delete(notifications);
   await db.delete(payments);
   await db.delete(tenants);

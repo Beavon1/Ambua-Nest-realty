@@ -50,6 +50,14 @@ export const tenants = pgTable("tenants", {
   waterMeterNo: text("water_meter_no").default(""),
   powerType: text("power_type").notNull().default("Prepaid"),
   powerMeterNo: text("power_meter_no").default(""),
+  // Caretaker onboarding + vacate-request workflow (Admin approves)
+  onboardedBy: text("onboarded_by").notNull().default("admin"), // admin | caretaker
+  vacateRequestStatus: text("vacate_request_status").notNull().default(""), // "" | Pending Approval | Approved | Rejected
+  vacateRequestDate: text("vacate_request_date").default(""),
+  vacateRequestNotes: text("vacate_request_notes").default(""),
+  vacateRequestedBy: text("vacate_requested_by").default(""),
+  vacateRequestedAt: timestamp("vacate_requested_at", { withTimezone: true }),
+  vacateReviewNote: text("vacate_review_note").default(""),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });
@@ -89,6 +97,11 @@ export const payments = pgTable("payments", {
   status: text("status").notNull().default("Approved"), // Pending | Under Review | Approved | Not Approved
   approvedAt: timestamp("approved_at", { withTimezone: true }),
   reviewNote: text("review_note").default(""),
+  // Caretaker M-Pesa submission details (verified by Admin)
+  payerPhone: text("payer_phone").default(""),
+  paidTime: text("paid_time").default(""),
+  mpesaMessage: text("mpesa_message").default(""),
+  submittedBy: text("submitted_by").notNull().default("admin"), // admin | caretaker
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 

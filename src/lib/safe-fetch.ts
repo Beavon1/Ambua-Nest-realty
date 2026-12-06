@@ -25,6 +25,10 @@ const STATUS_TEXT: Record<number, string> = {
   504: "Server timed out",
 };
 
+let currentRole: "admin" | "caretaker" | "landlord" = "admin";
+/** Set once the role is known (from ?role= link). Sent as `x-role` so the server can scope permissions. */
+export function setApiRole(role: "admin" | "caretaker" | "landlord") { currentRole = role; }
+
 export async function apiFetch<T = any>(url: string, init?: RequestInit & { timeoutMs?: number }): Promise<ApiResult<T>> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), init?.timeoutMs ?? 20000);
@@ -33,7 +37,7 @@ export async function apiFetch<T = any>(url: string, init?: RequestInit & { time
     res = await fetch(url, {
       ...init,
       signal: controller.signal,
-      headers: { Accept: "application/json", ...(init?.body ? { "Content-Type": "application/json" } : {}), ...(init?.headers || {}) },
+      headers: { Accept: "application/json", "x-role": currentRole, ...(init?.body ? { "Content-Type": "application/json" } : {}), ...(init?.headers || {}) },
     });
   } catch (err: any) {
     clearTimeout(timeout);

@@ -1,8 +1,8 @@
 import { db } from "@/db";
-import { tenants, plots, UNIT_TYPES, METER_TYPES } from "@/db/schema";
-import { eq } from "drizzle-orm";
+import { tenants, plots, notifications, UNIT_TYPES, METER_TYPES } from "@/db/schema";
+import { eq, sql } from "drizzle-orm";
 import { NextRequest } from "next/server";
-import { withApi, jsonOk, jsonError, readJsonBody } from "@/lib/api-utils";
+import { withApi, jsonOk, jsonError, readJsonBody, roleOf, denyRoles } from "@/lib/api-utils";
 
 export const dynamic = "force-dynamic";
 
@@ -51,26 +51,63 @@ function tenantValues(body: any, plotId: string | null) {
 }
 
 export const POST = withApi(async (req: NextRequest) => {
+  const role = denyRoles(req, ["landlord"], "adding tenants");
   const body = await readJsonBody(req);
   if (!body.plotName || !body.houseNo || !body.fullName) {
     return jsonError("Plot, House No and Full Name required", 400);
   }
+  // A unit already occupied by an active tenant cannot be double-let
+  const clash = await db.select().from(tenants).where(sql`${tenants.plotName} = ${String(body.plotName).trim()} AND LOWER(${tenants.houseNo}) = LOWER(${String(body.houseNo).trim()}) AND ${tenants.status} IN ('Active','Notice Given')`);
+  if (clash.length) return jsonError(`House ${body.houseNo} in ${body.plotName} is still occupied by ${clash[0].fullName}. Request a vacate first.`, 409);
   const plot = await ensurePlot(body.plotName);
-  const [row] = await db.insert(tenants).values(tenantValues(body, plot?.id || null)).returning();
+  const [row] = await db.insert(tenants).values({ ...tenantValues(body, plot?.id || null), onboardedBy: role === "caretaker" ? "caretaker" : "admin" }).returning();
+  if (role === "caretaker") {
+    try {
+      await db.insert(notifications).values({ type: "tenant_onboarded", title: `🏠 Caretaker onboarded ${row.fullName} → H${row.houseNo}`, message: `${row.plotName} — ${row.fullName} (${row.phone || "no phone"}) moved into House ${row.houseNo} (${row.unitType}). Rent ${row.monthlyRent}. Review in Tenants & Units.`, recipientRole: "admin", plotName: row.plotName, houseNo: row.houseNo, tenantName: row.fullName, phone: row.phone, amount: row.monthlyRent, tenantId: row.id, status: "unread" });
+    } catch {}
+  }
   return jsonOk(row, 201);
 });
 
+const CARETAKER_EDITABLE = ["unitType", "waterType", "waterMeterNo", "powerType", "powerMeterNo"] as const;
+
 export const PUT = withApi(async (req: NextRequest) => {
+  const role = denyRoles(req, ["landlord"], "editing tenants");
   const body = await readJsonBody(req);
   if (!body.id) return jsonError("id required", 400);
   if (String(body.id).startsWith("temp-")) return jsonError("Tenant not yet synced to cloud — sync first", 409);
+
+  if (role === "caretaker") {
+    // Scoped edit: ONLY unit type + water/electricity details. Everything else is ignored.
+    const existing = await db.select().from(tenants).where(eq(tenants.id, body.id));
+    if (!existing.length) return jsonError("Tenant not found", 404);
+    const patch: any = {};
+    for (const k of CARETAKER_EDITABLE) if (body[k] !== undefined) patch[k] = body[k];
+    if (patch.unitType !== undefined && !(UNIT_TYPES as readonly string[]).includes(patch.unitType)) return jsonError("Invalid unit type", 400);
+    if (patch.waterType !== undefined && !(METER_TYPES as readonly string[]).includes(patch.waterType)) return jsonError("Invalid water type", 400);
+    if (patch.powerType !== undefined && !(METER_TYPES as readonly string[]).includes(patch.powerType)) return jsonError("Invalid power type", 400);
+    const [row] = await db.update(tenants).set({ ...patch, updatedAt: new Date() }).where(eq(tenants.id, body.id)).returning();
+    return jsonOk(row);
+  }
+
   if (!body.plotName || !body.houseNo || !body.fullName) {
     return jsonError("Plot, House No and Full Name required", 400);
   }
   const plot = await ensurePlot(body.plotName);
+  const prev = (await db.select().from(tenants).where(eq(tenants.id, body.id)))[0] as any;
   const [row] = await db
     .update(tenants)
-    .set({ ...tenantValues(body, plot?.id || body.plotId || null), updatedAt: new Date() })
+    .set({
+      ...tenantValues(body, plot?.id || body.plotId || null),
+      // preserve workflow fields unless explicitly sent
+      onboardedBy: prev?.onboardedBy || "admin",
+      vacateRequestStatus: body.vacateRequestStatus ?? prev?.vacateRequestStatus ?? "",
+      vacateRequestDate: body.vacateRequestDate ?? prev?.vacateRequestDate ?? "",
+      vacateRequestNotes: body.vacateRequestNotes ?? prev?.vacateRequestNotes ?? "",
+      vacateRequestedBy: body.vacateRequestedBy ?? prev?.vacateRequestedBy ?? "",
+      vacateReviewNote: body.vacateReviewNote ?? prev?.vacateReviewNote ?? "",
+      updatedAt: new Date(),
+    })
     .where(eq(tenants.id, body.id))
     .returning();
   if (!row) return jsonError("Tenant not found", 404);
@@ -78,6 +115,7 @@ export const PUT = withApi(async (req: NextRequest) => {
 });
 
 export const DELETE = withApi(async (req: NextRequest) => {
+  denyRoles(req, ["caretaker", "landlord"], "deleting tenants");
   const { searchParams } = new URL(req.url);
   const id = searchParams.get("id");
   if (!id) return jsonError("id required", 400);

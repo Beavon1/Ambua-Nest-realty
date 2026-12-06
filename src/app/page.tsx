@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { apiFetch, apiGet, apiPost, apiPut, apiDelete } from "@/lib/safe-fetch";
+import { apiFetch, apiGet, apiPost, apiPut, apiDelete, setApiRole } from "@/lib/safe-fetch";
 
 /* ---------- Types ---------- */
 type Plot = { id: string; name: string; location?: string; landlordBank?: string; landlordPaybill?: string; landlordAccount?: string; landlordName?: string; managementFeePercent?: number; caretakerPin?: string; caretakerRoom?: boolean; caretakerName?: string; caretakerPhone?: string; caretakerRoomNotes?: string };
@@ -33,6 +33,13 @@ type Tenant = {
   waterMeterNo?: string;
   powerType?: string;
   powerMeterNo?: string;
+  onboardedBy?: string;
+  vacateRequestStatus?: string; // "" | Pending Approval | Approved | Rejected
+  vacateRequestDate?: string;
+  vacateRequestNotes?: string;
+  vacateRequestedBy?: string;
+  vacateRequestedAt?: string | null;
+  vacateReviewNote?: string;
 };
 type VacantUnit = {
   id: string;
@@ -66,6 +73,10 @@ type Payment = {
   status: string; // Pending | Under Review | Approved | Not Approved
   approvedAt?: string | null;
   reviewNote?: string;
+  payerPhone?: string;
+  paidTime?: string;
+  mpesaMessage?: string;
+  submittedBy?: string;
   /** client-only: "pending" while a cloud sync is outstanding, "failed" if last attempt errored */
   syncState?: "pending" | "failed";
   syncError?: string;
@@ -282,7 +293,16 @@ export default function Home() {
 
   // Caretaker + Landlord state
   const [landlordPlot, setLandlordPlot] = useState<string>("all");
-  const [caretakerForm, setCaretakerForm] = useState({ houseCode: "", tenantName: "", phone: "", txnCode: "", amount: "", forMonth: currentYM(), paymentDate: todayISO(), channel: "M-Pesa Paybill" });
+  const EMPTY_CFORM = { tenantId: "", houseCode: "", tenantName: "", phone: "", txnCode: "", amount: "", forMonth: currentYM(), paymentDate: todayISO(), paidTime: new Date().toTimeString().slice(0, 5), payerPhone: "", mpesaMessage: "", channel: "M-Pesa Paybill" };
+  const [caretakerForm, setCaretakerForm] = useState({ ...EMPTY_CFORM });
+  // Caretaker onboarding / scoped unit edit / vacate request
+  const EMPTY_ONBOARD = { houseNo: "", fullName: "", phone: "", unitType: DEFAULT_UNIT_TYPE, waterType: DEFAULT_WATER_TYPE, waterMeterNo: "", powerType: DEFAULT_POWER_TYPE, powerMeterNo: "", monthlyRent: "", securityDeposit: "", moveInDate: todayISO(), vacantUnitId: "" };
+  const [onboardForm, setOnboardForm] = useState({ ...EMPTY_ONBOARD });
+  const [showOnboard, setShowOnboard] = useState(false);
+  const [unitEditTenant, setUnitEditTenant] = useState<Tenant | null>(null);
+  const [unitEditForm, setUnitEditForm] = useState({ unitType: DEFAULT_UNIT_TYPE, waterType: DEFAULT_WATER_TYPE, waterMeterNo: "", powerType: DEFAULT_POWER_TYPE, powerMeterNo: "" });
+  const [vacateReqTenant, setVacateReqTenant] = useState<Tenant | null>(null);
+  const [vacateReqForm, setVacateReqForm] = useState({ vacateDate: "", notes: "" });
   const [unlockedCaretakers, setUnlockedCaretakers] = useState<Record<string, boolean>>({});
   const [pinInput, setPinInput] = useState("");
   const [pinPlot, setPinPlot] = useState<string | null>(null);
@@ -687,6 +707,9 @@ export default function Home() {
     if (rejected.length) showToast(`⚠️ ${rejected.length} rejected by server: ${rejected[0]}`);
     if (syncedCount || rejected.length) fetchAll();
   }
+
+  // Tell the API which role is acting (server scopes permissions: caretaker/landlord cannot delete/approve)
+  useEffect(() => { setApiRole(roleMode.type); }, [roleMode.type]);
 
   // Notifications: load after unlock + poll every 45s while online
   useEffect(() => {
@@ -1127,6 +1150,36 @@ export default function Home() {
     setPayments(prev => prev.filter(p => p.id !== id));
     showToast("✓ Payment deleted");
     fetchAll();
+  }
+
+  /** Parse a raw M-Pesa confirmation → { code, amount, phone, payDate, payTime, matchedTenant } */
+  function parseMpesaText(text: string, scopePlot?: string | null) {
+    let code = "";
+    const codeMatch = text.match(/([A-Z0-9]{10})\s+Confirmed/i) || text.match(/Code[:\s]*([A-Z0-9]{8,12})/i) || text.match(/\b([A-Z0-9]{10})\b/);
+    if (codeMatch) code = codeMatch[1].toUpperCase();
+    let amount = "";
+    const amtMatch = text.match(/KSh\s*([\d,]+\.?\d*)/i) || text.match(/KES\s*([\d,]+\.?\d*)/i) || text.match(/amount.*?([\d,]{2,})/i);
+    if (amtMatch) amount = amtMatch[1].replace(/,/g, "").split(".")[0];
+    const phones = text.match(/(\+?254|0)\s?[17]\d{8}/g) || text.match(/\d{10,13}/g) || [];
+    let phone = "";
+    let matchedTenant: Tenant | undefined;
+    const pool = scopePlot ? tenants.filter(t => t.plotName === scopePlot) : tenants;
+    for (const ph of phones) {
+      const l9 = last9(ph);
+      const found = pool.find(t => last9(t.phone) === l9 && l9.length === 9);
+      if (found) { matchedTenant = found; phone = ph.replace(/\s/g, ""); break; }
+    }
+    if (!phone && phones.length) phone = phones[phones.length - 1].replace(/\s/g, "");
+    let payDate = todayISO();
+    const dateMatch = text.match(/(\d{1,2}\/\d{1,2}\/\d{2,4})/);
+    if (dateMatch) {
+      const parts = dateMatch[1].split("/");
+      if (parts.length === 3) { const y = parts[2].length === 2 ? `20${parts[2]}` : parts[2]; payDate = `${y}-${parts[1].padStart(2, "0")}-${parts[0].padStart(2, "0")}`; }
+    }
+    let payTime = "";
+    const timeMatch = text.match(/(\d{1,2}):(\d{2})\s*(AM|PM)?/i);
+    if (timeMatch) { let h = Number(timeMatch[1]); const m = timeMatch[2]; const ap = (timeMatch[3] || "").toUpperCase(); if (ap === "PM" && h < 12) h += 12; if (ap === "AM" && h === 12) h = 0; payTime = `${String(h).padStart(2, "0")}:${m}`; }
+    return { code, amount, phone, payDate, payTime, matchedTenant };
   }
 
   function parseSms() {
@@ -1604,39 +1657,36 @@ export default function Home() {
     window.open(url, "_blank");
   }
 
+  /** Caretaker → submit a payment for Admin approval (tenant/unit, amount, M-Pesa code, payer phone, date & time, full message). */
   async function handleCaretakerSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!caretakerPlot) return;
-    if (!caretakerForm.houseCode.trim() || !caretakerForm.tenantName.trim()) { showToast("House Code and Tenant Name required"); return; }
+    const tenant = caretakerForm.tenantId ? caretakerTenants.find(t => t.id === caretakerForm.tenantId) : undefined;
+    if (!tenant) { showToast("Select the tenant / unit this payment is for (onboard the tenant first if they are not listed)"); return; }
     const amount = Number(caretakerForm.amount);
     if (!amount || amount <= 0) { showToast("Enter valid Amount Paid"); return; }
-    const txn = caretakerForm.txnCode.trim();
-    if (txn) {
-      const dup = payments.find(p => p.txnCode.toLowerCase() === txn.toLowerCase());
-      if (dup) { showToast(`Duplicate code ${txn} already used in receipt ${dup.receiptCode}`); return; }
-    }
-    // Find or create tenant in this plot by house code
-    let tenant = tenants.find(t => t.plotName === caretakerPlot && t.houseNo.toLowerCase() === caretakerForm.houseCode.trim().toLowerCase());
-    if (!tenant && caretakerForm.phone) {
-      tenant = tenants.find(t => t.plotName === caretakerPlot && last9(t.phone) === last9(caretakerForm.phone) && last9(caretakerForm.phone).length === 9);
-    }
-    let tenantId = tenant?.id || "";
-    const needsTenantCreate = !tenant;
-    const tenantPayload = { plotName: caretakerPlot, houseNo: caretakerForm.houseCode.trim(), fullName: caretakerForm.tenantName.trim(), phone: caretakerForm.phone.trim(), monthlyRent: 0, securityDeposit: 0, moveInDate: todayISO(), status: "Active", rentDueDay: 5, electricityBill: 0, waterBill: 0, penaltyAmount: 0 };
+    const txn = caretakerForm.txnCode.trim().toUpperCase();
+    if (!txn) { showToast("M-Pesa transaction code is required"); return; }
+    const dup = payments.find(p => p.txnCode && p.txnCode.toLowerCase() === txn.toLowerCase());
+    if (dup) { showToast(`❌ Duplicate code ${txn} — already used in receipt ${dup.receiptCode} (${dup.tenantName})`); return; }
+    if (!caretakerForm.payerPhone.trim()) { showToast("Enter the M-Pesa phone number used to pay"); return; }
 
     const payload = {
-      tenantId,
+      tenantId: tenant.id,
       plotName: caretakerPlot,
-      houseNo: caretakerForm.houseCode.trim(),
-      tenantName: caretakerForm.tenantName.trim(),
-      phone: caretakerForm.phone.trim(),
+      houseNo: tenant.houseNo,
+      tenantName: tenant.fullName,
+      phone: tenant.phone,
       amount,
       forMonth: caretakerForm.forMonth,
       channel: caretakerForm.channel,
       txnCode: txn,
       receiptCode: genReceipt(),
       paymentDate: caretakerForm.paymentDate,
-      notes: "Caretaker entry",
+      paidTime: caretakerForm.paidTime,
+      payerPhone: caretakerForm.payerPhone.trim(),
+      mpesaMessage: caretakerForm.mpesaMessage.trim(),
+      notes: "Caretaker submission — pending Admin approval",
       status: "Pending",
     };
 
@@ -1644,39 +1694,27 @@ export default function Home() {
     const tempId = `temp-${Date.now()}`;
     const localEntry: Payment = { id: tempId, ...payload, syncState: "pending" };
     setPayments(prev => [localEntry, ...prev]);
-    setCaretakerForm({ houseCode: "", tenantName: "", phone: "", txnCode: "", amount: "", forMonth: currentYM(), paymentDate: todayISO(), channel: "M-Pesa Paybill" });
+    setCaretakerForm({ ...EMPTY_CFORM, paidTime: new Date().toTimeString().slice(0, 5) });
 
     const queueForRetry = (reason: string) => {
       setPayments(prev => prev.map(p => p.id === tempId ? { ...p, syncState: "failed", syncError: reason } : p));
-      setPending(prev => [...prev, { type: "createCaretakerEntry", payload: { tempId, payment: payload, tenant: needsTenantCreate ? tenantPayload : null } }]);
+      setPending(prev => [...prev, { type: "createCaretakerEntry", payload: { tempId, payment: payload, tenant: null } }]);
       showToast(`📱 Saved on this device • ⏳ Cloud sync pending — ${reason}`);
     };
-
     if (!online) { queueForRetry("you are offline, will retry automatically"); return; }
 
     // 2) Background cloud sync with safe JSON handling.
     setCaretakerSyncing(true);
     try {
-      if (needsTenantCreate) {
-        const tr = await apiPost("/api/tenants", tenantPayload);
-        if (!tr.ok || !tr.data?.id) {
-          if (tr.networkError) { queueForRetry(tr.error || "network error"); return; }
-          setPayments(prev => prev.filter(p => p.id !== tempId));
-          showToast(`❌ Could not create tenant: ${tr.error || `HTTP ${tr.status}`}`);
-          return;
-        }
-        tenantId = tr.data.id;
-        setTenants(prev => [...prev, tr.data]);
-      }
-      const pr = await apiPost("/api/payments", { ...payload, tenantId });
+      const pr = await apiPost<Payment>("/api/payments", payload);
       if (pr.ok && pr.data?.id) {
-        setPayments(prev => prev.map(p => p.id === tempId ? { ...pr.data, syncState: undefined } : p));
-        showToast(`☁️ Synced — Receipt ${pr.data.receiptCode} sent to Admin for approval`);
+        setPayments(prev => prev.map(p => p.id === tempId ? { ...pr.data!, syncState: undefined } : p));
+        showToast(`☁️ Submitted — Receipt ${pr.data.receiptCode} is Pending Admin approval`);
+        loadNotifications();
         fetchAll();
       } else if (pr.networkError) {
         queueForRetry(pr.error || "server unreachable");
       } else {
-        // Server rejected it (e.g. duplicate code) — remove the local copy and explain clearly.
         setPayments(prev => prev.filter(p => p.id !== tempId));
         showToast(`❌ Not saved: ${pr.error || `HTTP ${pr.status}`}`);
       }
@@ -1687,12 +1725,83 @@ export default function Home() {
     }
   }
 
-  function onCaretakerHouseChange(houseCode: string) {
-    setCaretakerForm(prev => {
-      const t = caretakerTenants.find(x => x.houseNo.toLowerCase() === houseCode.toLowerCase());
-      return { ...prev, houseCode, tenantName: t ? t.fullName : prev.tenantName, phone: t ? t.phone : prev.phone };
-    });
+  /** Caretaker pastes the full M-Pesa message → fills code, amount, payer phone, date/time and matches the tenant in this plot. */
+  function caretakerParseMessage() {
+    const text = caretakerForm.mpesaMessage;
+    if (!text.trim()) { showToast("Paste the full M-Pesa confirmation message first"); return; }
+    const r = parseMpesaText(text, caretakerPlot);
+    setCaretakerForm(prev => ({
+      ...prev,
+      txnCode: r.code || prev.txnCode,
+      amount: r.amount || prev.amount,
+      payerPhone: r.phone || prev.payerPhone,
+      paymentDate: r.payDate || prev.paymentDate,
+      paidTime: r.payTime || prev.paidTime,
+      tenantId: r.matchedTenant?.id || prev.tenantId,
+    }));
+    showToast(r.matchedTenant ? `Parsed ✓ — matched ${r.matchedTenant.fullName} (H${r.matchedTenant.houseNo})` : `Parsed ✓ — code ${r.code || "?"}, ${r.amount ? fmt(Number(r.amount)) : "amount ?"}. Select the tenant.`);
   }
+
+  /** Caretaker onboarding into a vacant/available unit (allowed). */
+  async function handleOnboard(e: React.FormEvent) {
+    e.preventDefault();
+    if (!caretakerPlot) return;
+    if (!onboardForm.houseNo.trim() || !onboardForm.fullName.trim()) { showToast("House/Unit code and tenant full name are required"); return; }
+    if (!online) { showToast("Go online to onboard a tenant (needs cloud confirmation)"); return; }
+    const occupied = tenants.find(t => t.plotName === caretakerPlot && t.houseNo.toLowerCase() === onboardForm.houseNo.trim().toLowerCase() && (t.status === "Active" || t.status === "Notice Given"));
+    if (occupied) { showToast(`❌ House ${onboardForm.houseNo} is still occupied by ${occupied.fullName} — request a vacate first`); return; }
+    const payload = { plotName: caretakerPlot, houseNo: onboardForm.houseNo.trim(), fullName: onboardForm.fullName.trim(), phone: onboardForm.phone.trim(), monthlyRent: Number(onboardForm.monthlyRent) || 0, securityDeposit: Number(onboardForm.securityDeposit) || Number(onboardForm.monthlyRent) || 0, moveInDate: onboardForm.moveInDate || todayISO(), status: "Active", rentDueDay: 5, electricityBill: 0, waterBill: 0, penaltyAmount: 0, unitType: onboardForm.unitType, waterType: onboardForm.waterType, waterMeterNo: onboardForm.waterMeterNo.trim(), powerType: onboardForm.powerType, powerMeterNo: onboardForm.powerMeterNo.trim() };
+    const r = await apiPost<Tenant>("/api/tenants", payload);
+    if (!r.ok || !r.data) { showToast(`❌ Onboarding failed: ${r.error}`); return; }
+    setTenants(prev => [...prev, r.data!]);
+    if (onboardForm.vacantUnitId) { await apiDelete(`/api/vacant-units?id=${onboardForm.vacantUnitId}`); setVacantUnits(prev => prev.filter(v => v.id !== onboardForm.vacantUnitId)); }
+    showToast(`✅ ${r.data.fullName} onboarded into House ${r.data.houseNo} — Admin notified`);
+    setOnboardForm({ ...EMPTY_ONBOARD, moveInDate: todayISO() });
+    setShowOnboard(false);
+    fetchAll();
+  }
+  function pickAvailableUnit(key: string) {
+    if (!key) { setOnboardForm(f => ({ ...f, vacantUnitId: "", houseNo: "" })); return; }
+    const [kind, id] = key.split(":");
+    if (kind === "v") {
+      const v = vacantUnits.find(x => x.id === id);
+      if (v) setOnboardForm(f => ({ ...f, vacantUnitId: v.id, houseNo: v.houseNo, unitType: unitTypeOf(v), waterType: waterTypeOf(v), waterMeterNo: v.waterMeterNo || "", powerType: powerTypeOf(v), powerMeterNo: v.powerMeterNo || "", monthlyRent: v.monthlyRent ? String(v.monthlyRent) : f.monthlyRent }));
+    } else {
+      const t = tenants.find(x => x.id === id);
+      if (t) setOnboardForm(f => ({ ...f, vacantUnitId: "", houseNo: t.houseNo, unitType: unitTypeOf(t), waterType: waterTypeOf(t), waterMeterNo: t.waterMeterNo || "", powerType: powerTypeOf(t), powerMeterNo: t.powerMeterNo || "", monthlyRent: t.monthlyRent ? String(t.monthlyRent) : f.monthlyRent }));
+    }
+  }
+
+  /** Caretaker scoped edit: ONLY unit type + water/power (server enforces too). */
+  function openUnitEdit(t: Tenant) {
+    setUnitEditTenant(t);
+    setUnitEditForm({ unitType: unitTypeOf(t), waterType: waterTypeOf(t), waterMeterNo: t.waterMeterNo || "", powerType: powerTypeOf(t), powerMeterNo: t.powerMeterNo || "" });
+  }
+  async function saveUnitEdit() {
+    if (!unitEditTenant) return;
+    const r = await apiPut<Tenant>("/api/tenants", { id: unitEditTenant.id, ...unitEditForm });
+    if (r.ok && r.data) { setTenants(prev => prev.map(t => t.id === unitEditTenant.id ? r.data! : t)); showToast("✓ Unit details updated"); setUnitEditTenant(null); }
+    else showToast(`❌ ${r.error}`);
+  }
+
+  /** Vacate workflow */
+  function openVacateRequest(t: Tenant) { setVacateReqTenant(t); setVacateReqForm({ vacateDate: "", notes: "" }); }
+  async function submitVacateRequest() {
+    if (!vacateReqTenant) return;
+    if (!vacateReqForm.vacateDate) { showToast("Enter the vacate date"); return; }
+    const r = await apiPost<Tenant>("/api/tenants/vacate", { id: vacateReqTenant.id, action: "request", vacateDate: vacateReqForm.vacateDate, notes: vacateReqForm.notes });
+    if (r.ok && r.data) { setTenants(prev => prev.map(t => t.id === vacateReqTenant.id ? r.data! : t)); showToast("🚪 Vacate request sent — Pending Admin approval. The unit stays occupied until approved."); setVacateReqTenant(null); loadNotifications(); }
+    else showToast(`❌ ${r.error}`);
+  }
+  async function reviewVacate(t: Tenant, action: "approve" | "reject" | "cancel") {
+    let note = "";
+    if (action === "reject") { const n = prompt("Reason for NOT approving this vacate (sent to caretaker):", ""); if (n === null) return; note = n; }
+    if (action === "approve" && !confirm(`Approve vacate for ${t.fullName} (House ${t.houseNo}, ${t.plotName})? The unit becomes VACANT and available for onboarding.`)) return;
+    const r = await apiPost<Tenant>("/api/tenants/vacate", { id: t.id, action, note });
+    if (r.ok && r.data) { setTenants(prev => prev.map(x => x.id === t.id ? r.data! : x)); showToast(action === "approve" ? "✅ Vacate approved — unit is now Vacant & listed under Vacant Units" : action === "reject" ? "❌ Vacate request rejected — caretaker notified" : "Request withdrawn"); loadNotifications(); fetchAll(); }
+    else showToast(`❌ ${r.error}`);
+  }
+
 
   /* Landlord view data */
   const landlordTenants = useMemo(() => landlordPlot === "all" ? tenants : tenants.filter(t => t.plotName === landlordPlot), [tenants, landlordPlot]);
@@ -2415,6 +2524,8 @@ export default function Home() {
                             <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${t.status === "Active" ? "bg-emerald-50 text-emerald-700 border border-emerald-200" : "bg-slate-100 text-slate-500"}`}>{t.status}</span>
                           )}
                           {overdue && <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-red-600 text-white">⏰ Overdue — Due {dueDateLabel(t, monthFilter)}</span>}
+                          {t.vacateRequestStatus === "Pending Approval" && <span className="inline-flex items-center gap-1 text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300">🚪 Vacate requested{t.vacateRequestDate ? ` for ${t.vacateRequestDate}` : ""} <button onClick={() => reviewVacate(t, "approve")} className="bg-emerald-600 text-white px-1.5 py-0.5 rounded">Approve</button><button onClick={() => reviewVacate(t, "reject")} className="bg-red-600 text-white px-1.5 py-0.5 rounded">Reject</button></span>}
+                          {t.onboardedBy === "caretaker" && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200" title="Onboarded by caretaker">🧑‍🔧 onboarded by caretaker</span>}
                         </div>
                         <div className="text-sm text-slate-600 mt-0.5">{t.plotName} • <b>House {t.houseNo}</b> • {t.phone || "No phone"} • <span className="text-xs">Due: {dueDateLabel(t, monthFilter)} (Day {t.rentDueDay || 5})</span></div>
                         <div className="flex flex-wrap gap-1.5 mt-1.5">
@@ -2728,7 +2839,7 @@ export default function Home() {
               <div>
                 <div className="text-[11px] font-bold uppercase tracking-wider">🧑‍🔧 Caretaker View — Isolated</div>
                 <div className="text-xl font-extrabold mt-1">Caretaker: {caretakerPlot}</div>
-                <div className="text-xs font-semibold mt-0.5">Only this plot's tenants & entries are visible here. Entries sync to Codes Register + Tenants.</div>
+                <div className="text-xs font-semibold mt-0.5">Only this plot is visible. You can onboard tenants into vacant units, submit M-Pesa payments and vacate requests for Admin approval, and edit unit type / water / electricity. Deleting units, plots or tenants and approving payments/vacates require Admin.</div>
               </div>
               <div className="flex gap-2 shrink-0 flex-wrap items-center">
                 <input type="month" value={monthFilter} onChange={e => setMonthFilter(e.target.value)} className="bg-white rounded-xl px-3 py-2.5 text-sm font-bold outline-none" />
@@ -2752,57 +2863,66 @@ export default function Home() {
             )}
 
             <div className="grid lg:grid-cols-2 gap-4">
-              {/* Caretaker quick entry form */}
+              {/* Caretaker payment submission → Admin approval */}
               <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
-                <h3 className="font-extrabold text-slate-900 text-lg">➕ Add Entry — {caretakerPlot}</h3>
-                <p className="text-xs text-slate-500 mt-1">Mobile-friendly. Select house code to auto-fill tenant. Saves to Codes Register automatically.</p>
-                <div className="mt-2 text-[11px] bg-amber-50 border border-amber-200 text-amber-800 rounded-lg p-2">ℹ️ Entries you save here are marked <b>Pending</b> until Admin approves them. Receipts get the official stamp after approval.</div>
+                <h3 className="font-extrabold text-slate-900 text-lg">💳 Submit M-Pesa Payment — {caretakerPlot}</h3>
+                <p className="text-xs text-slate-500 mt-1">Paste the tenant's M-Pesa confirmation to auto-fill, then confirm the details. Goes to Admin as <b>Pending Approval</b>.</p>
                 <form onSubmit={handleCaretakerSubmit} className="mt-4 space-y-3">
                   <div>
-                    <label className="text-xs font-bold text-slate-600">House / Unit Code *</label>
-                    <input list="caretakerHouses" value={caretakerForm.houseCode} onChange={e => onCaretakerHouseChange(e.target.value)} placeholder="e.g. 1, 2, A1" className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-3 text-base outline-none focus:border-amber-500" required />
-                    <datalist id="caretakerHouses">{caretakerTenants.map(t => <option key={t.id} value={t.houseNo}>{t.fullName}</option>)}</datalist>
+                    <label className="text-xs font-bold text-slate-600">Full M-Pesa confirmation message</label>
+                    <textarea value={caretakerForm.mpesaMessage} onChange={e => setCaretakerForm({ ...caretakerForm, mpesaMessage: e.target.value })} placeholder="e.g. QK7X9P2M4N Confirmed. Ksh12,000.00 received from JANE WANJIRU 0712345678 on 5/12/26 at 2:14 PM …" className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-2.5 text-sm outline-none min-h-[88px] focus:border-amber-500" />
+                    <button type="button" onClick={caretakerParseMessage} className="mt-1.5 w-full bg-slate-900 text-white font-bold py-2.5 rounded-xl text-sm">🔍 Auto-parse message → fill fields below</button>
                   </div>
                   <div>
-                    <label className="text-xs font-bold text-slate-600">Tenant Full Name *</label>
-                    <input value={caretakerForm.tenantName} onChange={e => setCaretakerForm({ ...caretakerForm, tenantName: e.target.value })} placeholder="Full name" className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-3 text-base outline-none focus:border-amber-500" required />
-                  </div>
-                  <div>
-                    <label className="text-xs font-bold text-slate-600">Phone Number</label>
-                    <input value={caretakerForm.phone} onChange={e => setCaretakerForm({ ...caretakerForm, phone: e.target.value })} placeholder="07XX XXX XXX" className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-3 text-base outline-none focus:border-amber-500" />
+                    <label className="text-xs font-bold text-slate-600">Tenant / Unit *</label>
+                    <select value={caretakerForm.tenantId} onChange={e => setCaretakerForm({ ...caretakerForm, tenantId: e.target.value })} className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-3 text-base outline-none focus:border-amber-500 bg-white" required>
+                      <option value="">Select tenant / house…</option>
+                      {caretakerTenants.filter(t => t.status === "Active" || t.status === "Notice Given").sort((a, b) => a.houseNo.localeCompare(b.houseNo, undefined, { numeric: true })).map(t => <option key={t.id} value={t.id}>H{t.houseNo} — {t.fullName} ({unitTypeOf(t)}){t.phone ? ` • ${t.phone}` : ""}</option>)}
+                    </select>
+                    <div className="text-[11px] text-slate-500 mt-1">Tenant not listed? <button type="button" onClick={() => setShowOnboard(true)} className="font-bold text-emerald-700 underline">Onboard a new tenant</button> into a vacant unit first.</div>
                   </div>
                   <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="text-xs font-bold text-slate-600">M-Pesa / Reference Code</label>
-                      <input value={caretakerForm.txnCode} onChange={e => setCaretakerForm({ ...caretakerForm, txnCode: e.target.value })} placeholder="QK7X9P2M4N" className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-3 text-base outline-none uppercase focus:border-amber-500" />
-                    </div>
                     <div>
                       <label className="text-xs font-bold text-slate-600">Amount Paid (KSh) *</label>
-                      <input type="number" value={caretakerForm.amount} onChange={e => setCaretakerForm({ ...caretakerForm, amount: e.target.value })} placeholder="25000" className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-3 text-base outline-none focus:border-amber-500" required />
+                      <input type="number" value={caretakerForm.amount} onChange={e => setCaretakerForm({ ...caretakerForm, amount: e.target.value })} placeholder="12000" className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-3 text-base outline-none focus:border-amber-500" required />
+                    </div>
+                    <div>
+                      <label className="text-xs font-bold text-slate-600">M-Pesa Transaction Code *</label>
+                      <input value={caretakerForm.txnCode} onChange={e => setCaretakerForm({ ...caretakerForm, txnCode: e.target.value.toUpperCase() })} placeholder="QK7X9P2M4N" className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-3 text-base outline-none uppercase font-mono focus:border-amber-500" required />
                     </div>
                   </div>
                   <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="text-xs font-bold text-slate-600">M-Pesa phone used to pay *</label>
+                      <input value={caretakerForm.payerPhone} onChange={e => setCaretakerForm({ ...caretakerForm, payerPhone: e.target.value })} placeholder="07XX XXX XXX" className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-3 text-base outline-none focus:border-amber-500" required />
+                    </div>
                     <div>
                       <label className="text-xs font-bold text-slate-600">For Month</label>
                       <input type="month" value={caretakerForm.forMonth} onChange={e => setCaretakerForm({ ...caretakerForm, forMonth: e.target.value })} className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-3 text-base outline-none" />
                     </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
                     <div>
-                      <label className="text-xs font-bold text-slate-600">Payment Date</label>
-                      <input type="date" value={caretakerForm.paymentDate} onChange={e => setCaretakerForm({ ...caretakerForm, paymentDate: e.target.value })} className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-3 text-base outline-none" />
+                      <label className="text-xs font-bold text-slate-600">Date paid *</label>
+                      <input type="date" value={caretakerForm.paymentDate} onChange={e => setCaretakerForm({ ...caretakerForm, paymentDate: e.target.value })} className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-3 text-base outline-none" required />
+                    </div>
+                    <div>
+                      <label className="text-xs font-bold text-slate-600">Time paid *</label>
+                      <input type="time" value={caretakerForm.paidTime} onChange={e => setCaretakerForm({ ...caretakerForm, paidTime: e.target.value })} className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-3 text-base outline-none" required />
                     </div>
                   </div>
-                  <button type="submit" disabled={caretakerSyncing} className="w-full bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-[#0F3D2E] font-extrabold py-3.5 rounded-xl text-base">{caretakerSyncing ? "☁️ Saving & syncing..." : "✓ Save Entry (Syncs to Codes Register)"}</button>
+                  <div className="text-[11px] bg-amber-50 border border-amber-200 text-amber-800 rounded-lg p-2">ℹ️ Entries are <b>Pending Approval</b> until Admin verifies the M-Pesa details. Duplicate codes are blocked. The receipt is stamped only after approval.</div>
+                  <button type="submit" disabled={caretakerSyncing} className="w-full bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-[#0F3D2E] font-extrabold py-3.5 rounded-xl text-base">{caretakerSyncing ? "☁️ Submitting…" : "📤 Submit for Admin Approval"}</button>
                   {(() => {
                     const unsynced = payments.filter(p => p.plotName === caretakerPlot && String(p.id).startsWith("temp-"));
-                    if (!unsynced.length) return <p className="text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 p-2 rounded-lg text-center">☁️ All entries for this plot are synced to the cloud</p>;
+                    if (!unsynced.length) return <p className="text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 p-2 rounded-lg text-center">☁️ All submissions for this plot are synced to the cloud</p>;
                     return (
                       <div className="text-[11px] text-amber-800 bg-amber-50 border border-amber-300 p-2 rounded-lg flex items-center justify-between gap-2">
-                        <span>⏳ <b>{unsynced.length}</b> entr{unsynced.length === 1 ? "y" : "ies"} saved on this device, waiting for cloud sync{unsynced[0]?.syncError ? ` — ${unsynced[0].syncError}` : ""}</span>
+                        <span>⏳ <b>{unsynced.length}</b> submission{unsynced.length === 1 ? "" : "s"} saved on this device, waiting for cloud sync{unsynced[0]?.syncError ? ` — ${unsynced[0].syncError}` : ""}</span>
                         <button type="button" onClick={syncPending} disabled={syncing || !online} className="shrink-0 bg-amber-500 text-[#0F3D2E] font-extrabold px-3 py-1.5 rounded-lg disabled:opacity-50">{syncing ? "Syncing…" : "Retry sync now"}</button>
                       </div>
                     );
                   })()}
-                  {!online && <p className="text-[11px] text-amber-700 bg-amber-50 p-2 rounded-lg text-center">Offline — will save locally and sync later</p>}
                 </form>
               </div>
 
@@ -2836,6 +2956,52 @@ export default function Home() {
               </div>
             </div>
 
+            {/* Available units + Caretaker onboarding */}
+            {(() => {
+              const vacantHere = vacantUnits.filter(v => v.plotName === caretakerPlot);
+              const vacatedTenants = caretakerTenants.filter(t => (t.status === "Vacant" || t.status === "Vacated") && !vacantHere.some(v => v.houseNo.toLowerCase() === t.houseNo.toLowerCase()));
+              const available = vacantHere.length + vacatedTenants.length;
+              return (
+                <div className="bg-white rounded-2xl border border-emerald-200 shadow-sm overflow-hidden">
+                  <div className="p-4 border-b border-emerald-100 bg-emerald-50 flex flex-col sm:flex-row justify-between gap-2 sm:items-center">
+                    <div><h3 className="font-extrabold text-slate-900">🏠 Available Units — {caretakerPlot} <span className="ml-1 text-xs bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full">{available} available</span></h3><p className="text-xs text-slate-500">Units become available only after Admin approves a vacate. Onboard new tenants here.</p></div>
+                    <button onClick={() => { setShowOnboard(v => !v); if (!showOnboard) setOnboardForm({ ...EMPTY_ONBOARD, moveInDate: todayISO() }); }} className="bg-emerald-600 text-white font-extrabold px-4 py-2.5 rounded-xl text-sm">{showOnboard ? "Close" : "➕ Onboard New Tenant"}</button>
+                  </div>
+                  {showOnboard && (
+                    <form onSubmit={handleOnboard} className="p-4 grid sm:grid-cols-2 gap-3 border-b border-slate-100 bg-white">
+                      <div className="sm:col-span-2">
+                        <label className="text-xs font-bold text-slate-600">Available unit</label>
+                        <select onChange={e => pickAvailableUnit(e.target.value)} className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-3 text-base outline-none bg-white" defaultValue="">
+                          <option value="">— Choose a vacant unit or type a new house code below —</option>
+                          {vacantHere.map(v => <option key={`v:${v.id}`} value={`v:${v.id}`}>H{v.houseNo} • {unitTypeOf(v)} • {v.status}{v.monthlyRent ? ` • ${fmt(v.monthlyRent)}` : ""}</option>)}
+                          {vacatedTenants.map(t => <option key={`t:${t.id}`} value={`t:${t.id}`}>H{t.houseNo} • {unitTypeOf(t)} • Vacated by {t.fullName}</option>)}
+                        </select>
+                      </div>
+                      <div><label className="text-xs font-bold text-slate-600">House / Unit code *</label><input value={onboardForm.houseNo} onChange={e => setOnboardForm({ ...onboardForm, houseNo: e.target.value })} placeholder="e.g. 7" className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-3 text-base outline-none" required /></div>
+                      <div><label className="text-xs font-bold text-slate-600">Tenant full name *</label><input value={onboardForm.fullName} onChange={e => setOnboardForm({ ...onboardForm, fullName: e.target.value })} placeholder="Full name" className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-3 text-base outline-none" required /></div>
+                      <div><label className="text-xs font-bold text-slate-600">Phone number</label><input value={onboardForm.phone} onChange={e => setOnboardForm({ ...onboardForm, phone: e.target.value })} placeholder="07XX XXX XXX" className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-3 text-base outline-none" /></div>
+                      <div><label className="text-xs font-bold text-slate-600">Move-in date</label><input type="date" value={onboardForm.moveInDate} onChange={e => setOnboardForm({ ...onboardForm, moveInDate: e.target.value })} className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-3 text-base outline-none" /></div>
+                      <div className="sm:col-span-2">
+                        <label className="text-xs font-bold text-slate-600">Unit Type *</label>
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-1">{UNIT_TYPES.map(ut => <button type="button" key={ut} onClick={() => setOnboardForm({ ...onboardForm, unitType: ut })} className={`text-xs font-bold px-3 py-2.5 rounded-xl border-2 ${onboardForm.unitType === ut ? "bg-[#0F3D2E] text-white border-[#0F3D2E]" : "bg-white text-slate-700 border-slate-200"}`}>{onboardForm.unitType === ut ? "☑" : "☐"} {unitTypeIcon(ut)} {ut}</button>)}</div>
+                      </div>
+                      <div><label className="text-xs font-bold text-slate-600">💧 Water</label><select value={onboardForm.waterType} onChange={e => setOnboardForm({ ...onboardForm, waterType: e.target.value })} className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-2.5 text-sm outline-none bg-white">{METER_TYPES.map(m => <option key={m}>{m}</option>)}</select><input value={onboardForm.waterMeterNo} onChange={e => setOnboardForm({ ...onboardForm, waterMeterNo: e.target.value })} placeholder="Water meter no." className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-2 text-xs outline-none" /></div>
+                      <div><label className="text-xs font-bold text-slate-600">⚡ Electricity</label><select value={onboardForm.powerType} onChange={e => setOnboardForm({ ...onboardForm, powerType: e.target.value })} className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-2.5 text-sm outline-none bg-white">{METER_TYPES.map(m => <option key={m}>{m}</option>)}</select><input value={onboardForm.powerMeterNo} onChange={e => setOnboardForm({ ...onboardForm, powerMeterNo: e.target.value })} placeholder="Meter / sub-meter no." className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-2 text-xs outline-none" /></div>
+                      <div><label className="text-xs font-bold text-slate-600">Monthly rent (KSh)</label><input type="number" value={onboardForm.monthlyRent} onChange={e => setOnboardForm({ ...onboardForm, monthlyRent: e.target.value })} placeholder="12000" className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-3 text-base outline-none" /></div>
+                      <div><label className="text-xs font-bold text-slate-600">Deposit (KSh)</label><input type="number" value={onboardForm.securityDeposit} onChange={e => setOnboardForm({ ...onboardForm, securityDeposit: e.target.value })} placeholder="= rent" className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-3 text-base outline-none" /></div>
+                      <button type="submit" className="sm:col-span-2 bg-emerald-600 text-white font-extrabold py-3.5 rounded-xl text-base">✅ Onboard Tenant (Admin is notified)</button>
+                    </form>
+                  )}
+                  {available > 0 && (
+                    <div className="p-3 flex flex-wrap gap-2">
+                      {vacantHere.map(v => <span key={v.id} className="text-xs bg-emerald-50 border border-emerald-200 text-emerald-900 px-3 py-1.5 rounded-xl font-semibold">🏠 H{v.houseNo} • {unitTypeOf(v)} • {v.status} • 💧{waterTypeOf(v)} ⚡{powerTypeOf(v)}</span>)}
+                      {vacatedTenants.map(t => <span key={t.id} className="text-xs bg-slate-50 border border-slate-200 text-slate-700 px-3 py-1.5 rounded-xl font-semibold">🏚️ H{t.houseNo} • {unitTypeOf(t)} • Vacated</span>)}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
             {/* This plot's tenants (isolated) */}
             <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
               <div className="p-4 border-b border-slate-100"><h3 className="font-extrabold text-slate-900">Tenants in {caretakerPlot} ({caretakerTenants.length})</h3><p className="text-xs text-slate-500">Only this plot — other plots hidden.</p></div>
@@ -2856,7 +3022,12 @@ export default function Home() {
                           <td className="text-right px-3 py-3 text-red-600 font-semibold">{fmt(Math.max(0, total - paid))}</td>
                           <td className="text-center px-3 py-3 whitespace-nowrap">
                             {t.phone && <a href={telLink(t.phone)} className="text-xs font-bold bg-slate-900 text-white px-2.5 py-1.5 rounded-lg mr-1">📞 Call</a>}
-                            {t.phone && <a href={waLink(t.phone, generateReminderMessage(t))} target="_blank" rel="noreferrer" className="text-xs font-bold bg-green-500 text-white px-2.5 py-1.5 rounded-lg">WhatsApp</a>}
+                            {t.phone && <a href={waLink(t.phone, generateReminderMessage(t))} target="_blank" rel="noreferrer" className="text-xs font-bold bg-green-500 text-white px-2.5 py-1.5 rounded-lg mr-1">WhatsApp</a>}
+                            {(t.status === "Active" || t.status === "Notice Given") && <button onClick={() => openUnitEdit(t)} className="text-xs font-bold bg-sky-600 text-white px-2.5 py-1.5 rounded-lg mr-1" title="Edit unit type / water / electricity only">✏️ Unit</button>}
+                            {(t.status === "Active" || t.status === "Notice Given") && t.vacateRequestStatus !== "Pending Approval" && <button onClick={() => openVacateRequest(t)} className="text-xs font-bold bg-orange-500 text-white px-2.5 py-1.5 rounded-lg" title="Submit a vacate notice for Admin approval">🚪 Request Vacate</button>}
+                            {t.vacateRequestStatus === "Pending Approval" && <span className="inline-flex items-center gap-1 text-[10px] font-extrabold bg-amber-100 text-amber-800 px-2 py-1 rounded-full">⏳ Vacate pending Admin approval{t.vacateRequestDate ? ` (${t.vacateRequestDate})` : ""} <button onClick={() => reviewVacate(t, "cancel")} className="underline">withdraw</button></span>}
+                            {t.vacateRequestStatus === "Rejected" && <span className="text-[10px] font-extrabold bg-red-100 text-red-700 px-2 py-1 rounded-full" title={t.vacateReviewNote || ""}>✗ Vacate not approved{t.vacateReviewNote ? ` — ${t.vacateReviewNote}` : ""}</span>}
+                            {(t.status === "Vacant" || t.status === "Vacated") && <span className="text-[10px] font-extrabold bg-slate-800 text-white px-2 py-1 rounded-full">🏚️ Vacant — available</span>}
                           </td>
                         </tr>
                       );
@@ -2875,7 +3046,7 @@ export default function Home() {
             <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex flex-col sm:flex-row justify-between gap-3 items-start sm:items-center">
               <div>
                 <h3 className="font-extrabold text-slate-900 text-lg">👑 Landlord Portal — Read-Only</h3>
-                <p className="text-xs text-slate-500 mt-0.5">Clean monthly statement for {landlordPlot === "all" ? "all owned plots" : landlordPlot}. No editing here.</p>
+                <p className="text-xs text-slate-500 mt-0.5">Clean monthly statement for {landlordPlot === "all" ? "all owned plots" : landlordPlot}. Read-only — view, copy or call tenants; no edits, approvals or deletions.</p>
               </div>
               <div className="flex gap-2 flex-wrap items-center">
                 {!isRestrictedRole && (
@@ -2922,13 +3093,14 @@ export default function Home() {
                 <div className="p-4 border-b border-slate-100"><h3 className="font-extrabold text-slate-900">Unit-by-Unit Rent Status — {monthLabel(monthFilter)}</h3></div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-sm min-w-[900px]">
-                    <thead className="bg-slate-50 text-slate-500 text-xs uppercase"><tr><th className="text-left px-4 py-3">Plot</th><th className="text-left px-3 py-3">House</th><th className="text-left px-3 py-3">Tenant</th><th className="text-right px-3 py-3">Total Due</th><th className="text-right px-3 py-3">Paid</th><th className="text-right px-3 py-3">Balance</th><th className="text-center px-3 py-3">Status</th><th className="text-left px-3 py-3">M-Pesa Code</th></tr></thead>
+                    <thead className="bg-slate-50 text-slate-500 text-xs uppercase"><tr><th className="text-left px-4 py-3">Plot</th><th className="text-left px-3 py-3">House</th><th className="text-left px-3 py-3">Tenant</th><th className="text-left px-3 py-3">Phone</th><th className="text-right px-3 py-3">Total Due</th><th className="text-right px-3 py-3">Paid</th><th className="text-right px-3 py-3">Balance</th><th className="text-center px-3 py-3">Status</th><th className="text-left px-3 py-3">M-Pesa Code</th></tr></thead>
                     <tbody>
                       {landlordUnitRows.map(r => (
                         <tr key={r.tenant.id} className="border-t border-slate-100">
                           <td className="px-4 py-3">{r.tenant.plotName}</td>
                           <td className="px-3 py-3 font-bold">{r.tenant.houseNo}<div className="text-[9px] font-semibold text-slate-500 whitespace-nowrap">{unitTypeIcon(unitTypeOf(r.tenant))} {unitTypeOf(r.tenant)} • 💧{waterTypeOf(r.tenant)} ⚡{powerTypeOf(r.tenant)}{hasCaretakerRoom(r.tenant) ? " • 🧑‍🔧" : ""}</div></td>
                           <td className="px-3 py-3 font-semibold">{r.tenant.fullName}</td>
+                          <td className="px-3 py-3 whitespace-nowrap">{r.tenant.phone ? <span className="inline-flex items-center gap-1"><span className="font-mono text-xs">{r.tenant.phone}</span><a href={telLink(r.tenant.phone)} className="no-print text-[10px] font-bold bg-slate-900 text-white px-1.5 py-0.5 rounded" title="Call">📞</a><button onClick={() => { navigator.clipboard.writeText(r.tenant.phone); showToast(`Copied ${r.tenant.phone}`); }} className="no-print text-[10px] font-bold bg-slate-100 px-1.5 py-0.5 rounded" title="Copy">📋</button></span> : <span className="text-xs text-slate-400">—</span>}</td>
                           <td className="text-right px-3 py-3">{fmt(r.total)}</td>
                           <td className="text-right px-3 py-3 text-emerald-700 font-semibold">{fmt(r.paid)}</td>
                           <td className="text-right px-3 py-3 text-red-600 font-semibold">{fmt(r.balance)}</td>
@@ -2936,7 +3108,7 @@ export default function Home() {
                           <td className="px-3 py-3 font-mono text-xs">{r.latestCode}{(() => { const lp = payments.filter(p => p.tenantId === r.tenant.id && p.forMonth === monthFilter); if (!lp.length) return null; const anyPending = lp.some(p => isAwaiting(p)); return <div className="mt-0.5">{anyPending ? <span className="text-[10px] font-extrabold bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded-full">⏳ Awaiting approval</span> : <span className="text-[10px] font-extrabold bg-emerald-100 text-emerald-700 px-1.5 py-0.5 rounded-full">✓ Approved</span>}</div>; })()}</td>
                         </tr>
                       ))}
-                      {landlordUnitRows.length === 0 && <tr><td colSpan={8} className="text-center py-8 text-slate-400">No units in selection</td></tr>}
+                      {landlordUnitRows.length === 0 && <tr><td colSpan={9} className="text-center py-8 text-slate-400">No units in selection</td></tr>}
                     </tbody>
                   </table>
                 </div>
@@ -2978,6 +3150,7 @@ export default function Home() {
         {activeTab === "approvals" && (() => {
           const pendingAll = payments.filter(p => isAwaiting(p)).sort((a, b) => (a.status === b.status ? 0 : a.status === "Under Review" ? -1 : 1) || b.paymentDate.localeCompare(a.paymentDate));
           const notApprovedRecent = payments.filter(p => p.status === "Not Approved").sort((a, b) => b.paymentDate.localeCompare(a.paymentDate)).slice(0, 10);
+          const vacatePending = tenants.filter(t => t.vacateRequestStatus === "Pending Approval");
           const pendingByPlot = uniquePlots.map(name => ({ plot: name, items: pendingAll.filter(p => p.plotName === name) })).filter(g => g.items.length > 0);
           const approvedToday = payments.filter(p => isApproved(p) && p.approvedAt && String(p.approvedAt).slice(0, 10) === todayISO());
           const approveAll = async (items: Payment[]) => {
@@ -3002,6 +3175,32 @@ export default function Home() {
                 </div>
               </div>
 
+              {/* Vacate requests awaiting Admin */}
+              <div className="bg-white rounded-2xl border border-orange-200 shadow-sm overflow-hidden">
+                <div className="p-4 border-b border-orange-100 bg-orange-50 flex justify-between items-center">
+                  <div><h4 className="font-extrabold text-slate-900">🚪 Vacate Requests</h4><p className="text-xs text-orange-700">{vacatePending.length} pending — units stay occupied until you approve</p></div>
+                </div>
+                <div className="divide-y divide-slate-100">
+                  {vacatePending.map(t => (
+                    <div key={t.id} className="p-4 flex flex-col lg:flex-row lg:items-center gap-3">
+                      <div className="w-11 h-11 rounded-full bg-orange-500 text-white flex items-center justify-center font-extrabold shrink-0">{t.fullName.split(" ").map(w => w[0]).join("").slice(0, 2).toUpperCase()}</div>
+                      <div className="flex-1 min-w-0">
+                        <div className="font-extrabold">{t.fullName} <span className="text-xs text-slate-500 font-semibold">House {t.houseNo} • {t.plotName} • {unitTypeOf(t)}</span></div>
+                        <div className="text-xs text-slate-600 mt-0.5">Requested by <b>{t.vacateRequestedBy || "caretaker"}</b>{t.vacateRequestedAt ? ` on ${new Date(t.vacateRequestedAt).toLocaleDateString("en-KE", { day: "numeric", month: "short" })}` : ""} • Vacate date <b>{t.vacateRequestDate || "—"}</b>{t.vacateRequestNotes ? ` • “${t.vacateRequestNotes}”` : ""}</div>
+                        {(() => { const paid = paidForTenant(t.id, monthFilter); const due = tenantTotalDue(t, monthFilter, paid); return <div className="text-[11px] text-slate-500 mt-1">This month: paid {fmt(paid)} of {fmt(due)} • balance <b className={due - paid > 0 ? "text-red-600" : "text-emerald-700"}>{fmt(Math.max(0, due - paid))}</b> • deposit held {fmt(t.securityDeposit)}</div>; })()}
+                      </div>
+                      <div className="flex gap-1.5 flex-wrap shrink-0">
+                        <button onClick={() => reviewVacate(t, "approve")} className="text-xs font-extrabold bg-emerald-600 text-white px-3 py-2 rounded-lg">✓ Approve — mark Vacant</button>
+                        <button onClick={() => reviewVacate(t, "reject")} className="text-xs font-bold bg-red-600 text-white px-3 py-2 rounded-lg">✗ Reject</button>
+                        {t.phone && <a href={telLink(t.phone)} className="text-xs font-bold bg-slate-100 px-3 py-2 rounded-lg">📞</a>}
+                        <button onClick={() => editTenant(t)} className="text-xs font-bold bg-slate-900 text-white px-3 py-2 rounded-lg">Open</button>
+                      </div>
+                    </div>
+                  ))}
+                  {vacatePending.length === 0 && <div className="p-6 text-center text-sm text-slate-400">No vacate requests pending</div>}
+                </div>
+              </div>
+
               {pendingByPlot.map(g => (
                 <div key={g.plot} className="bg-white rounded-2xl border border-amber-200 shadow-sm overflow-hidden">
                   <div className="p-4 border-b border-amber-100 bg-amber-50 flex justify-between items-center">
@@ -3019,7 +3218,8 @@ export default function Home() {
                           <div className="w-11 h-11 rounded-full bg-amber-500 text-[#0F3D2E] flex items-center justify-center font-extrabold shrink-0">{p.tenantName.split(" ").map(w => w[0]).join("").slice(0, 2).toUpperCase()}</div>
                           <div className="flex-1 min-w-0">
                             <div className="flex flex-wrap items-center gap-2"><span className="font-extrabold">{p.tenantName}</span><span className="text-xs text-slate-500">House {p.houseNo} • {p.phone || "no phone"}</span><span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${statusBadge(p.status).cls}`}>{statusBadge(p.status).label}</span>{dupCode && <span className="text-[10px] font-extrabold bg-red-100 text-red-700 px-2 py-0.5 rounded-full">⚠ DUPLICATE CODE</span>}{p.reviewNote && <span className="text-[10px] text-sky-700 italic">“{p.reviewNote}”</span>}</div>
-                            <div className="text-xs text-slate-600 mt-1">Code <span className="font-mono font-bold bg-slate-900 text-white px-1.5 py-0.5 rounded">{p.txnCode || "— no code —"}</span> • {p.channel} • {p.paymentDate} • For {monthLabel(p.forMonth)} • Receipt {p.receiptCode}</div>
+                            <div className="text-xs text-slate-600 mt-1">Code <span className="font-mono font-bold bg-slate-900 text-white px-1.5 py-0.5 rounded">{p.txnCode || "— no code —"}</span> • {p.channel} • {p.paymentDate}{p.paidTime ? ` ${p.paidTime}` : ""}{p.payerPhone ? <> • paid from <b>{p.payerPhone}</b>{(() => { const t = tenants.find(x => x.id === p.tenantId); return t && t.phone && last9(t.phone) !== last9(p.payerPhone || "") ? <span className="ml-1 text-[10px] font-extrabold bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded-full" title={`Tenant's phone on file: ${t.phone}`}>⚠ different from tenant phone</span> : null; })()}</> : null} • For {monthLabel(p.forMonth)} • Receipt {p.receiptCode}{p.submittedBy === "caretaker" && <span className="ml-1 text-[10px] font-bold bg-amber-50 text-amber-800 px-1.5 py-0.5 rounded-full border border-amber-200">🧑‍🔧 caretaker</span>}</div>
+                            {p.mpesaMessage && <details className="mt-1 text-[11px]"><summary className="cursor-pointer text-sky-700 font-bold">📩 View full M-Pesa message</summary><div className="mt-1 bg-slate-50 border border-slate-200 rounded-lg p-2 whitespace-pre-wrap font-mono text-slate-700">{p.mpesaMessage}</div></details>}
                             {t && <div className="text-[11px] text-slate-500 mt-1">Tenant due {fmt(due)} • paid so far {fmt(paid)} (incl. this) • balance {fmt(Math.max(0, due - paid))}</div>}
                           </div>
                           <div className="text-right shrink-0"><div className="text-xl font-extrabold text-emerald-700">{fmt(p.amount)}</div></div>
@@ -3721,6 +3921,48 @@ export default function Home() {
                 <button onClick={submitNotice} className="flex-1 bg-orange-600 text-white font-extrabold py-3 rounded-xl text-sm">Save Notice</button>
                 <button onClick={() => setNoticeTenant(null)} className="px-5 bg-slate-100 font-bold rounded-xl text-sm">Cancel</button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Caretaker scoped Unit Edit Modal */}
+      {unitEditTenant && (
+        <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4" onClick={() => setUnitEditTenant(null)}>
+          <div className="bg-white rounded-2xl max-w-md w-full shadow-2xl" onClick={e => e.stopPropagation()}>
+            <div className="p-5 border-b border-slate-100 bg-sky-50 rounded-t-2xl">
+              <h3 className="font-extrabold text-lg text-sky-900">✏️ Edit Unit — House {unitEditTenant.houseNo}</h3>
+              <p className="text-xs text-slate-600 mt-0.5">{unitEditTenant.fullName} • {unitEditTenant.plotName}. Caretakers can change <b>only</b> unit type and water / electricity details.</p>
+            </div>
+            <div className="p-5 space-y-3">
+              <div>
+                <label className="text-xs font-bold text-slate-600">Unit Type</label>
+                <div className="grid grid-cols-2 gap-2 mt-1">{(["Single Room", "One Bedroom", "Bed Sitter", "Shop"] as const).map(ut => <button type="button" key={ut} onClick={() => setUnitEditForm({ ...unitEditForm, unitType: ut })} className={`text-xs font-bold px-3 py-2.5 rounded-xl border-2 text-left ${unitEditForm.unitType === ut ? "bg-[#0F3D2E] text-white border-[#0F3D2E]" : "bg-white text-slate-700 border-slate-200"}`}>{unitEditForm.unitType === ut ? "☑" : "☐"} {unitTypeIcon(ut)} {ut}</button>)}</div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div><label className="text-xs font-bold text-slate-600">💧 Water</label><select value={unitEditForm.waterType} onChange={e => setUnitEditForm({ ...unitEditForm, waterType: e.target.value })} className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-2.5 text-sm outline-none">{METER_TYPES.map(m => <option key={m}>{m}</option>)}</select><input value={unitEditForm.waterMeterNo} onChange={e => setUnitEditForm({ ...unitEditForm, waterMeterNo: e.target.value })} placeholder="Water meter / supply info" className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-2 text-xs outline-none" /></div>
+                <div><label className="text-xs font-bold text-slate-600">⚡ Electricity</label><select value={unitEditForm.powerType} onChange={e => setUnitEditForm({ ...unitEditForm, powerType: e.target.value })} className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-2.5 text-sm outline-none">{METER_TYPES.map(m => <option key={m}>{m}</option>)}</select><input value={unitEditForm.powerMeterNo} onChange={e => setUnitEditForm({ ...unitEditForm, powerMeterNo: e.target.value })} placeholder="Meter / sub-meter / token info" className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-2 text-xs outline-none" /></div>
+              </div>
+              <div className="flex gap-2 pt-1"><button onClick={saveUnitEdit} className="flex-1 bg-sky-600 text-white font-extrabold py-3 rounded-xl text-sm">Save Unit Details</button><button onClick={() => setUnitEditTenant(null)} className="px-5 bg-slate-100 font-bold rounded-xl text-sm">Cancel</button></div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Caretaker Vacate Request Modal */}
+      {vacateReqTenant && (
+        <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4" onClick={() => setVacateReqTenant(null)}>
+          <div className="bg-white rounded-2xl max-w-md w-full shadow-2xl" onClick={e => e.stopPropagation()}>
+            <div className="p-5 border-b border-slate-100 bg-orange-50 rounded-t-2xl">
+              <h3 className="font-extrabold text-lg text-orange-800">🚪 Vacate Request / Notice</h3>
+              <p className="text-xs text-slate-600 mt-0.5">{vacateReqTenant.fullName} • House {vacateReqTenant.houseNo} • {vacateReqTenant.plotName}</p>
+            </div>
+            <div className="p-5 space-y-3">
+              <div><label className="text-xs font-bold text-slate-600">Vacate date *</label><input type="date" value={vacateReqForm.vacateDate} onChange={e => setVacateReqForm({ ...vacateReqForm, vacateDate: e.target.value })} className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-3 text-base outline-none" /></div>
+              <div className="flex gap-1.5 flex-wrap">{[["Today", 0], ["+7 days", 7], ["+30 days", 30], ["End of month", -1]].map(([label, days]) => <button key={label as string} type="button" onClick={() => { const b = new Date(); let d: Date; if (days === -1) d = new Date(b.getFullYear(), b.getMonth() + 1, 0); else { d = new Date(b); d.setDate(d.getDate() + (days as number)); } setVacateReqForm({ ...vacateReqForm, vacateDate: d.toISOString().slice(0, 10) }); }} className="text-[11px] font-bold bg-orange-100 text-orange-800 px-2.5 py-1 rounded-full">{label as string}</button>)}</div>
+              <div><label className="text-xs font-bold text-slate-600">Notes</label><textarea value={vacateReqForm.notes} onChange={e => setVacateReqForm({ ...vacateReqForm, notes: e.target.value })} placeholder="e.g. Tenant relocating; keys to be returned; deposit refund pending inspection" className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-2.5 text-sm outline-none min-h-[70px]" /></div>
+              <div className="text-[11px] bg-amber-50 border border-amber-200 text-amber-800 rounded-lg p-2">The unit stays <b>occupied</b> in your view until Admin approves. Once approved it becomes <b>Vacant</b> and appears under Available Units for onboarding.</div>
+              <div className="flex gap-2 pt-1"><button onClick={submitVacateRequest} className="flex-1 bg-orange-600 text-white font-extrabold py-3 rounded-xl text-sm">Send for Admin Approval</button><button onClick={() => setVacateReqTenant(null)} className="px-5 bg-slate-100 font-bold rounded-xl text-sm">Cancel</button></div>
             </div>
           </div>
         </div>
