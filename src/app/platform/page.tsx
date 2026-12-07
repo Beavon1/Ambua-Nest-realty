@@ -15,6 +15,70 @@ export default function PlatformPage() {
   const [toast, setToast] = useState("");
   const say = (m: string) => { setToast(m); setTimeout(() => setToast(""), 3500); };
 
+  /** Full public signup URL for a new agency (uses the live origin; SSR-safe). */
+  const signupUrl = () => (typeof window !== "undefined" ? `${window.location.origin}/register` : "/register");
+
+  /** WhatsApp invite copy — mentions the 30-day free trial and the monthly prices. */
+  const inviteMessage = () => {
+    const url = signupUrl();
+    const plans = data?.plans
+      ? Object.values(data.plans).map(p => `• ${p.label} — ${p.unitLimit ? `up to ${p.unitLimit} units` : "unlimited units"} — KSh ${p.monthlyFeeKes.toLocaleString("en-KE")}/month`).join("\n")
+      : "• Starter — up to 30 units — KSh 1,500/month\n• Growth — up to 100 units — KSh 3,500/month\n• Pro — unlimited units — KSh 6,500/month";
+    return [
+      "🏠 *Ambua Nest Realty — Property Management Platform*",
+      "Manage your plots, units, tenants, M-Pesa payments and landlords in one place.",
+      "",
+      "✅ Start your *1-Month (30-Day) Free Trial* — no upfront payment required.",
+      "",
+      "*Plans after the free trial:*",
+      plans,
+      "",
+      "What you get:",
+      "• Plots, units & tenant records with M-Pesa payment tracking",
+      "• Tenant Sign-Only tenancy agreements (signature or National ID) + A4 PDFs",
+      "• Landlord Approved tab & Caretaker House Photos (tamper-proof, SHA-256)",
+      "• Vacate notices, receipts, statements and your own branding & official stamp",
+      "",
+      `Create your agency workspace here 👉 ${url}`,
+      "",
+      "Ambua Nest Realty (Eldoret) • Where every nest becomes a home",
+    ].join("\n");
+  };
+
+  async function copySignupLink() {
+    if (typeof window === "undefined") return;
+    const url = signupUrl();
+    try {
+      await navigator.clipboard.writeText(url);
+      say("✓ Agent signup link copied — " + url);
+    } catch {
+      // Clipboard can be blocked in some browsers/webviews
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = url; ta.style.position = "fixed"; ta.style.opacity = "0";
+        document.body.appendChild(ta); ta.select(); document.execCommand("copy"); document.body.removeChild(ta);
+        say("✓ Agent signup link copied — " + url);
+      } catch { say("Copy failed — the link is: " + url); }
+    }
+  }
+
+  function shareViaWhatsApp() {
+    if (typeof window === "undefined") return;
+    const text = inviteMessage();
+    // wa.me works on desktop & mobile; the agent picks the recipient.
+    const target = `https://wa.me/?text=${encodeURIComponent(text)}`;
+    const win = window.open(target, "_blank", "noopener,noreferrer");
+    if (!win) {
+      // popup blocked → fall back to copying the invite
+      navigator.clipboard.writeText(text).then(
+        () => say("Popup blocked — invite message copied to clipboard"),
+        () => say("Allow popups to open WhatsApp"),
+      );
+    } else {
+      say("📲 WhatsApp invite opened — pick the agent to send to");
+    }
+  }
+
   async function load() {
     const r = await apiGet<Data>("/api/agencies");
     if (r.ok && r.data) setData(r.data); else setErr((r.data as any)?.error || r.error || "Could not load agencies");
@@ -37,8 +101,19 @@ export default function PlatformPage() {
       {toast && <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[10000] bg-slate-900 text-white px-5 py-3 rounded-xl shadow-2xl text-sm">{toast}</div>}
       <header className="bg-[#0F3D2E] text-white">
         <div className="max-w-7xl mx-auto px-4 py-4 flex flex-wrap items-center justify-between gap-3">
-          <div><div className="text-[11px] uppercase tracking-wider text-amber-300 font-bold">Platform Owner</div><h1 className="text-xl font-extrabold">Agency Billing & Subscriptions</h1><p className="text-xs text-emerald-200">Ambua Nest Realty SaaS — every workspace is isolated by agency_id. New agencies start with a 1-month (30-day) free trial.</p></div>
-          <div className="flex gap-2"><a href="/" className="bg-white text-[#0F3D2E] font-bold px-4 py-2.5 rounded-xl text-sm">← Main workspace</a><button onClick={load} className="bg-white/10 border border-white/20 font-bold px-4 py-2.5 rounded-xl text-sm">↻ Refresh</button></div>
+          <div><div className="text-[11px] uppercase tracking-wider text-amber-300 font-bold">Platform Owner</div><h1 className="text-xl font-extrabold">Agency Billing & Subscriptions</h1><p className="text-xs text-emerald-200">Ambua Nest Realty SaaS — every workspace is isolated by agency_id. New agencies start with a 1-month (30-day) free trial.</p>
+            <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px]">
+              <span className="font-bold text-emerald-300">Agent signup link:</span>
+              <code className="bg-white/10 border border-white/20 rounded-lg px-2 py-0.5 font-mono text-white">{signupUrl()}</code>
+              <button onClick={copySignupLink} className="font-extrabold text-amber-300 underline">Copy</button>
+              <a href="/register" target="_blank" rel="noreferrer" className="font-extrabold text-emerald-200 underline">Preview →</a>
+            </div></div>
+          <div className="flex flex-wrap gap-2">
+            <button onClick={copySignupLink} title={`Copy ${signupUrl()}`} className="bg-amber-500 hover:bg-amber-400 text-[#0F3D2E] font-extrabold px-4 py-2.5 rounded-xl text-sm">🔗 Copy Agent Signup Link</button>
+            <button onClick={shareViaWhatsApp} className="bg-green-500 hover:bg-green-400 text-white font-extrabold px-4 py-2.5 rounded-xl text-sm">💬 Share via WhatsApp</button>
+            <a href="/" className="bg-white text-[#0F3D2E] font-bold px-4 py-2.5 rounded-xl text-sm">← Main workspace</a>
+            <button onClick={load} className="bg-white/10 border border-white/20 font-bold px-4 py-2.5 rounded-xl text-sm">↻ Refresh</button>
+          </div>
         </div>
       </header>
 
