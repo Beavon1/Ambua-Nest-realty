@@ -5,6 +5,11 @@ import { NextRequest } from "next/server";
 import { createHash, randomBytes } from "crypto";
 
 /* ------------------------------------------------------------------ plans */
+/** Free trial length for every new agency: 1 full month. */
+export const TRIAL_DAYS = 30;
+export const TRIAL_MS = TRIAL_DAYS * 86400000;
+export const trialEndFrom = (from: number | Date = Date.now()) => new Date(new Date(from).getTime() + TRIAL_MS);
+
 export type PlanKey = "starter" | "growth" | "pro";
 export const PLANS: Record<PlanKey, { label: string; unitLimit: number; monthlyFeeKes: number }> = {
   starter: { label: "Starter", unitLimit: 30, monthlyFeeKes: 1500 },

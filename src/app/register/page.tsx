@@ -33,15 +33,21 @@ export default function RegisterPage() {
       <div className="max-w-3xl mx-auto">
         <div className="text-center text-white mb-6">
           <div className="text-3xl">🏠</div>
-          <h1 className="text-2xl font-extrabold mt-2">Start your agency workspace</h1>
-          <p className="text-emerald-200 text-sm mt-1">Ambua Nest Realty Property Management — multi-tenant SaaS. 14-day free trial, no card required.</p>
+          <h1 className="text-2xl font-extrabold mt-2">Start Your 1-Month (30-Day) Free Trial</h1>
+          <p className="text-amber-300 font-extrabold text-sm mt-1">No Upfront Payment Required</p>
+          <p className="text-emerald-200 text-xs mt-1">Ambua Nest Realty Property Management — multi-tenant SaaS. Full access to every feature in your chosen tier for 30 days, then the monthly subscription below applies.</p>
         </div>
 
         {done ? (
           <div className="bg-white rounded-3xl p-8 text-center">
             <div className="text-4xl">🎉</div>
             <h2 className="font-extrabold text-xl mt-2">Workspace created — {done.name}</h2>
-            <p className="text-sm text-slate-600 mt-1">Trial ends {new Date(done.trialEndsAt).toLocaleDateString("en-KE", { day: "numeric", month: "long", year: "numeric" })}. Your plan: <b>{done.plan}</b>.</p>
+            <p className="text-sm text-slate-600 mt-1">
+              Your <b>1-month (30-day) free trial</b> ends{" "}
+              {new Date(done.trialEndsAt).toLocaleDateString("en-KE", { day: "numeric", month: "long", year: "numeric" })}.
+            </p>
+            <p className="text-sm text-slate-700 mt-1">Plan: <b>{done.planLabel || done.plan}</b> — after the trial, <b>KSh {Number(done.monthlyFeeKes || 0).toLocaleString("en-KE")} / month</b>. No upfront payment was required.</p>
+            <p className="text-[11px] text-slate-500 mt-1">Renew anytime via M-Pesa Paybill 247247 (Account AMBUA-NEST) or ask the platform owner to extend.</p>
             <button onClick={openWorkspace} className="mt-4 bg-[#0F3D2E] text-white font-extrabold px-6 py-3 rounded-xl">Open my workspace →</button>
           </div>
         ) : (
@@ -58,15 +64,20 @@ export default function RegisterPage() {
               <div>
                 <label className="text-xs font-bold text-slate-600">Plan</label>
                 <div className="grid sm:grid-cols-3 gap-2 mt-1">
-                  {PLANS.map(p => <button type="button" key={p.key} onClick={() => setF({ ...f, plan: p.key })} className={`text-left px-3 py-2.5 rounded-xl border-2 ${f.plan === p.key ? "border-[#0F3D2E] bg-[#0F3D2E] text-white" : "border-slate-200"}`}><div className="font-extrabold text-sm">{p.label}</div><div className={`text-[10px] ${f.plan === p.key ? "text-emerald-200" : "text-slate-500"}`}>{p.limit} • {p.fee}</div></button>)}
+                  {PLANS.map(p => <button type="button" key={p.key} onClick={() => setF({ ...f, plan: p.key })} className={`text-left px-3 py-2.5 rounded-xl border-2 ${f.plan === p.key ? "border-[#0F3D2E] bg-[#0F3D2E] text-white" : "border-slate-200"}`}><div className="font-extrabold text-sm">{p.label}</div><div className={`text-[10px] ${f.plan === p.key ? "text-emerald-200" : "text-slate-500"}`}>{p.limit} • {p.fee} after trial</div></button>)}
                 </div>
               </div>
               {msg && <div className="bg-red-50 border border-red-200 text-red-700 text-xs rounded-xl p-2">{msg}</div>}
-              <button disabled={busy} className="w-full bg-amber-500 text-[#0F3D2E] font-extrabold py-3.5 rounded-xl disabled:opacity-60">{busy ? "Creating…" : "Create my agency workspace"}</button>
+              <button disabled={busy} className="w-full bg-amber-500 text-[#0F3D2E] font-extrabold py-3.5 rounded-xl disabled:opacity-60">{busy ? "Creating…" : "Start my 1-month free trial"}</button>
               <p className="text-[11px] text-slate-500 text-center">Already registered? <a href="/login" className="font-bold underline">Sign in</a> · Platform owner? <a href="/platform" className="font-bold underline">Billing dashboard</a></p>
             </form>
             <div className="lg:col-span-2 space-y-3">
-              {PLANS.map(p => <div key={p.key} className="bg-white/10 border border-white/20 rounded-2xl p-4 text-white"><div className="font-extrabold">{p.label}</div><div className="text-emerald-200 text-xs">{p.limit} • {p.fee}</div><p className="text-[11px] text-emerald-100/80 mt-1">{p.blurb}</p></div>)}
+              <div className="bg-amber-400 text-[#0F3D2E] rounded-2xl p-4 text-center">
+                <div className="text-[11px] font-extrabold uppercase tracking-wider">Every plan starts with</div>
+                <div className="text-xl font-extrabold mt-0.5">1 Month Free — 30 Days</div>
+                <div className="text-[11px] font-bold mt-0.5">No upfront payment • full feature access</div>
+              </div>
+              {PLANS.map(p => <div key={p.key} className="bg-white/10 border border-white/20 rounded-2xl p-4 text-white"><div className="font-extrabold">{p.label}</div><div className="text-emerald-200 text-xs">{p.limit} • {p.fee} after the 30-day trial</div><p className="text-[11px] text-emerald-100/80 mt-1">{p.blurb}</p></div>)}
               <div className="bg-white/10 border border-white/20 rounded-2xl p-4 text-white text-[11px] space-y-1">
                 <div className="font-extrabold">Every workspace includes</div>
                 <div>• Plots, units, tenants & M-Pesa payments</div>

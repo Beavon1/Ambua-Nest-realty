@@ -344,6 +344,7 @@ export default function Home() {
   const [showNotifs, setShowNotifs] = useState(false);
   const [agencyMeta, setAgencyMeta] = useState<AgencyMeta | null>(null);
   const [agenciesList, setAgenciesList] = useState<any[]>([]);
+  const [showRenewal, setShowRenewal] = useState(false);
 
   // Role access (direct links) + startup PIN lock
   const [roleMode, setRoleMode] = useState<{ type: "admin" | "caretaker" | "landlord"; plot?: string }>({ type: "admin" });
@@ -2033,6 +2034,37 @@ The deadline will default to the 5th of next month, latest by 2:00 PM, and Admin
         </div>
       )}
 
+      {/* Renewal details modal */}
+      {showRenewal && agencyMeta && (
+        <div className="fixed inset-0 bg-black/70 z-[9999] flex items-start justify-center overflow-y-auto p-3 sm:p-6" onClick={() => setShowRenewal(false)}>
+          <div className="bg-white rounded-2xl max-w-md w-full my-4 shadow-2xl" onClick={e => e.stopPropagation()}>
+            <div className="p-4 border-b border-emerald-100 bg-emerald-50 rounded-t-2xl flex items-start justify-between gap-2">
+              <div>
+                <h3 className="font-extrabold text-lg text-emerald-900">💳 Renewal details</h3>
+                <p className="text-xs text-slate-600 mt-0.5">{agencyMeta.name} • {agencyMeta.planLabel}</p>
+              </div>
+              <button onClick={() => setShowRenewal(false)} className="w-8 h-8 rounded-full bg-white font-bold">×</button>
+            </div>
+            <div className="p-4 space-y-2 text-sm">
+              <div className="flex justify-between bg-slate-50 p-3 rounded-xl"><span>Status</span><b className={agencyMeta.writable ? "text-emerald-700" : "text-red-600"}>{agencyMeta.status.toUpperCase()}</b></div>
+              <div className="flex justify-between bg-slate-50 p-3 rounded-xl"><span>{agencyMeta.status === "trial" ? "Trial ends" : "Current period ends"}</span><b>{new Date((agencyMeta.status === "trial" ? agencyMeta.trialEndsAt : agencyMeta.periodEnd) || Date.now()).toLocaleDateString("en-KE", { day: "numeric", month: "short", year: "numeric" })}</b></div>
+              <div className="flex justify-between bg-slate-50 p-3 rounded-xl"><span>Days remaining</span><b>{Math.max(0, agencyMeta.daysLeft)}</b></div>
+              <div className="flex justify-between bg-slate-50 p-3 rounded-xl"><span>Monthly subscription</span><b>KSh {agencyMeta.monthlyFeeKes.toLocaleString("en-KE")} / month</b></div>
+              <div className="flex justify-between bg-slate-50 p-3 rounded-xl"><span>Units</span><b>{agencyMeta.units}{agencyMeta.unitLimit ? ` / ${agencyMeta.unitLimit}` : " / ∞"}</b></div>
+              <div className="bg-[#0F3D2E] text-white p-3 rounded-xl text-xs">
+                <div className="font-extrabold">Pay via M-Pesa</div>
+                <div>Paybill <b>247247</b> • Account <b>AMBUA-NEST</b></div>
+                <div className="text-emerald-200 mt-1">Use your workspace name “{agencyMeta.name}” as the reference, then send the code to the platform owner for one-click renewal approval.</div>
+              </div>
+              {agencyMeta.isPrimary
+                ? <a href="/platform" className="block text-center bg-amber-500 text-[#0F3D2E] font-extrabold py-3 rounded-xl">👑 Open Platform billing</a>
+                : <a href="/login" className="block text-center bg-amber-500 text-[#0F3D2E] font-extrabold py-3 rounded-xl">Contact / switch workspace</a>}
+              <p className="text-[11px] text-slate-500 text-center">Your data stays intact even if the trial lapses — write actions resume automatically once renewed or extended by the platform owner.</p>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Toast */}
       {toast && (
         <div className="fixed top-16 left-1/2 -translate-x-1/2 z-[10000] bg-slate-900 text-white px-5 py-3 rounded-xl shadow-2xl text-sm font-medium flex items-center gap-2">
@@ -2260,6 +2292,30 @@ The deadline will default to the 5th of next month, latest by 2:00 PM, and Admin
         {/* Subscription status — per agency plan, usage and renewal */}
         {agencyMeta && (
           agencyMeta.writable ? (
+            agencyMeta.status === "trial" && !agencyMeta.isPrimary ? (
+              /* ---- Trial countdown banner ---- */
+              <div className="mt-3 bg-amber-50 border-2 border-amber-400 rounded-2xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="flex items-center gap-3">
+                  <div className="text-2xl">⏳</div>
+                  <div>
+                    <div className="font-extrabold text-amber-900 text-sm">
+                      1-Month Free Trial: <span className="text-amber-700">{Math.max(0, agencyMeta.daysLeft)} day{agencyMeta.daysLeft === 1 ? "" : "s"} remaining</span> — Renew anytime via M-Pesa
+                    </div>
+                    <div className="text-[11px] text-amber-800">
+                      {agencyMeta.planLabel} plan • full access until{" "}
+                      <b>{new Date(agencyMeta.trialEndsAt || Date.now()).toLocaleDateString("en-KE", { day: "numeric", month: "short", year: "numeric" })}</b>
+                      {" "}• then KSh {agencyMeta.monthlyFeeKes.toLocaleString("en-KE")}/month • Paybill 247247 (Account AMBUA-NEST)
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <div className="h-2 w-24 bg-amber-200 rounded-full overflow-hidden" title={`${agencyMeta.daysLeft} of 30 days left`}>
+                    <div className="h-full bg-amber-500" style={{ width: `${Math.min(100, Math.max(0, (agencyMeta.daysLeft / 30) * 100))}%` }} />
+                  </div>
+                  <button onClick={() => setShowRenewal(true)} className="font-extrabold bg-[#0F3D2E] text-white px-3 py-2 rounded-xl text-[11px]">View renewal details</button>
+                </div>
+              </div>
+            ) : (
             <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px]">
               <span className={`font-extrabold px-2.5 py-1 rounded-full border ${agencyMeta.status === "active" ? "bg-emerald-50 text-emerald-800 border-emerald-200" : agencyMeta.status === "trial" ? "bg-sky-50 text-sky-800 border-sky-200" : "bg-amber-50 text-amber-800 border-amber-300"}`}>
                 {agencyMeta.isPrimary ? "👑 Platform Owner workspace" : `${agencyMeta.planLabel} plan • ${agencyMeta.status.toUpperCase()}`} • {agencyMeta.daysLeft > 0 ? `${agencyMeta.daysLeft} days left` : "—"}
@@ -2269,8 +2325,9 @@ The deadline will default to the 5th of next month, latest by 2:00 PM, and Admin
               </span>
               {agencyMeta.unitLimit > 0 && agencyMeta.units >= agencyMeta.unitLimit && <span className="font-extrabold text-red-700">Unit limit reached — upgrade to add more tenants.</span>}
               {agencyMeta.isPrimary && <a href="/platform" className="font-extrabold bg-[#0F3D2E] text-white px-2.5 py-1 rounded-full">👑 Platform billing</a>}
-              {!agencyMeta.isPrimary && <a href="/login" className="font-bold bg-white border border-slate-200 px-2.5 py-1 rounded-full">Workspace / billing</a>}
+              {!agencyMeta.isPrimary && <><button onClick={() => setShowRenewal(true)} className="font-bold bg-white border border-slate-200 px-2.5 py-1 rounded-full">Renewal details</button><a href="/login" className="font-bold bg-white border border-slate-200 px-2.5 py-1 rounded-full">Workspace / billing</a></>}
             </div>
+            )
           ) : (
             <div className="mt-3 bg-red-50 border-2 border-red-400 rounded-2xl p-4">
               <div className="font-extrabold text-red-800">🔒 Subscription {agencyMeta.status === "suspended" ? "suspended" : "expired"} — changes are locked</div>
@@ -4111,8 +4168,8 @@ HFCB: Paybill 100400 — Ksh 16,000.00 received from MARTIN KARIUKI. Ref: SGH4K2
                     <div className="flex justify-between bg-slate-50 p-3 rounded-xl"><span>Plan</span><b>{agencyMeta.planLabel} • KSh {agencyMeta.monthlyFeeKes.toLocaleString("en-KE")}/mo</b></div>
                     <div className="flex justify-between bg-slate-50 p-3 rounded-xl"><span>Status</span><b className={agencyMeta.writable ? "text-emerald-700" : "text-red-600"}>{agencyMeta.status.toUpperCase()} • {agencyMeta.daysLeft} days left</b></div>
                     <div className="flex justify-between bg-slate-50 p-3 rounded-xl"><span>Units used</span><b>{agencyMeta.units}{agencyMeta.unitLimit ? ` / ${agencyMeta.unitLimit}` : " / ∞"}</b></div>
-                    <div className="flex justify-between bg-slate-50 p-3 rounded-xl"><span>{agencyMeta.status === "trial" ? "Trial ends" : "Renews on"}</span><b>{new Date((agencyMeta.status === "trial" ? agencyMeta.trialEndsAt : agencyMeta.periodEnd) || Date.now()).toLocaleDateString("en-KE", { day: "numeric", month: "short", year: "numeric" })}</b></div>
-                    <div className="text-[11px] text-slate-500 bg-amber-50 p-3 rounded-xl">Branding below (agency name, logo, stamp, Paybill) applies to <b>this workspace only</b>. Plans: Starter ≤30 units · Growth ≤100 · Pro unlimited.</div>
+                    <div className="flex justify-between bg-slate-50 p-3 rounded-xl"><span>{agencyMeta.status === "trial" ? "1-Month Free Trial ends" : "Renews on"}</span><b>{new Date((agencyMeta.status === "trial" ? agencyMeta.trialEndsAt : agencyMeta.periodEnd) || Date.now()).toLocaleDateString("en-KE", { day: "numeric", month: "short", year: "numeric" })}</b></div>
+                    <div className="text-[11px] text-slate-500 bg-amber-50 p-3 rounded-xl">Branding below (agency name, logo, stamp, Paybill) applies to <b>this workspace only</b>. Plans: Starter ≤30 units · Growth ≤100 · Pro unlimited. Every new agency gets a <b>1-month (30-day) free trial</b>.</div>
                     <div className="flex flex-wrap gap-2">
                       {agencyMeta.isPrimary ? <a href="/platform" className="text-xs font-extrabold bg-[#0F3D2E] text-white px-3 py-2 rounded-lg">👑 Platform billing</a> : <a href="/login" className="text-xs font-extrabold bg-[#0F3D2E] text-white px-3 py-2 rounded-lg">Switch / renew workspace</a>}
                       <a href="/register" className="text-xs font-bold bg-white border border-slate-200 px-3 py-2 rounded-lg">＋ Register another agency</a>

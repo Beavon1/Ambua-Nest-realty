@@ -3,10 +3,10 @@ import { agencies } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { NextRequest } from "next/server";
 import { withApi, jsonOk, jsonError, readJsonBody } from "@/lib/api-utils";
-import { resolveAgency, planOf, PLANS } from "@/lib/tenant";
+import { resolveAgency, planOf, PLANS, TRIAL_DAYS, TRIAL_MS } from "@/lib/tenant";
 
 export const dynamic = "force-dynamic";
-const MONTH = 30 * 86400000;
+const MONTH = TRIAL_MS; // 30 days
 
 /** PUT /api/platform — platform-owner billing actions: renew | plan | trial | suspend | resume */
 export const PUT = withApi(async (req: NextRequest) => {
@@ -31,8 +31,11 @@ export const PUT = withApi(async (req: NextRequest) => {
     patch.plan = plan;
     patch.monthlyFeeKes = PLANS[plan].monthlyFeeKes;
   } else if (action === "trial") {
+    // Grant an extra trial month (30 days) — stacks onto any remaining trial time.
+    const days = Math.max(1, Math.min(365, Number(body.days) || TRIAL_DAYS));
+    const base = a.status === "trial" && a.trialEndsAt && new Date(a.trialEndsAt).getTime() > Date.now() ? new Date(a.trialEndsAt).getTime() : Date.now();
     patch.status = "trial";
-    patch.trialEndsAt = new Date(Date.now() + Math.max(1, Math.min(60, Number(body.days) || 14)) * 86400000);
+    patch.trialEndsAt = new Date(base + days * 86400000);
   } else if (action === "suspend") {
     patch.status = "suspended";
   } else if (action === "resume") {

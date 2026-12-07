@@ -3,7 +3,7 @@ import { agencies, settings, tenants } from "@/db/schema";
 import { asc, eq, sql } from "drizzle-orm";
 import { NextRequest } from "next/server";
 import { withApi, jsonOk, jsonError, readJsonBody } from "@/lib/api-utils";
-import { PLAN_KEYS, PLANS, planOf, resolveAgency, subscriptionOf, hashPassword, newAgencySecret, settingsFor } from "@/lib/tenant";
+import { PLAN_KEYS, PLANS, planOf, resolveAgency, subscriptionOf, hashPassword, newAgencySecret, settingsFor, TRIAL_DAYS, trialEndFrom } from "@/lib/tenant";
 
 export const dynamic = "force-dynamic";
 
@@ -41,7 +41,7 @@ export const GET = withApi(async (req: NextRequest) => {
   return jsonOk({ ok: true, agencies: out, plans: PLANS, totals });
 });
 
-/** POST /api/agencies — PUBLIC self-service registration of a new agency workspace (14-day trial). */
+/** POST /api/agencies — PUBLIC self-service registration of a new agency workspace (30-day / 1-month free trial). */
 export const POST = withApi(async (req: NextRequest) => {
   const body = await readJsonBody(req);
   const name = String(body.name || "").trim();
@@ -58,7 +58,7 @@ export const POST = withApi(async (req: NextRequest) => {
   if (existing.length) return jsonError("An agency with that email already exists — sign in instead.", 409);
   let slug = slugify(name) || `agency-${Date.now().toString(36)}`;
   if ((await db.select().from(agencies).where(eq(agencies.slug, slug))).length) slug = `${slug}-${Math.random().toString(36).slice(2, 5)}`;
-  const trialEnd = new Date(Date.now() + 14 * 86400000);
+  const trialEnd = trialEndFrom(); // 1 full month (30 days) from signup
   const [row] = await db.insert(agencies).values({
     slug, name, ownerName, email, phone,
     passwordHash: hashPassword(password),
@@ -73,5 +73,11 @@ export const POST = withApi(async (req: NextRequest) => {
     landlordName: ownerName || "Landlord", smsWebhookKey: newAgencySecret(),
     stampData: "", logoData: "",
   }).where(eq(settings.agencyId, row.id));
-  return jsonOk({ ok: true, agency: { id: row.id, slug: row.slug, name: row.name, email: row.email, plan, status: "trial", trialEndsAt: row.trialEndsAt }, plans: PLANS, planKeys: PLAN_KEYS }, 201);
+  return jsonOk({
+    ok: true,
+    agency: { id: row.id, slug: row.slug, name: row.name, email: row.email, plan, status: "trial", trialEndsAt: row.trialEndsAt, trialDays: TRIAL_DAYS, monthlyFeeKes: PLANS[plan].monthlyFeeKes, planLabel: PLANS[plan].label, unitLimit: PLANS[plan].unitLimit },
+    trialDays: TRIAL_DAYS,
+    plans: PLANS,
+    planKeys: PLAN_KEYS,
+  }, 201);
 });

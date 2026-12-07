@@ -37,7 +37,7 @@ export default function PlatformPage() {
       {toast && <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[10000] bg-slate-900 text-white px-5 py-3 rounded-xl shadow-2xl text-sm">{toast}</div>}
       <header className="bg-[#0F3D2E] text-white">
         <div className="max-w-7xl mx-auto px-4 py-4 flex flex-wrap items-center justify-between gap-3">
-          <div><div className="text-[11px] uppercase tracking-wider text-amber-300 font-bold">Platform Owner</div><h1 className="text-xl font-extrabold">Agency Billing & Subscriptions</h1><p className="text-xs text-emerald-200">Ambua Nest Realty SaaS — every workspace below is fully isolated by agency_id.</p></div>
+          <div><div className="text-[11px] uppercase tracking-wider text-amber-300 font-bold">Platform Owner</div><h1 className="text-xl font-extrabold">Agency Billing & Subscriptions</h1><p className="text-xs text-emerald-200">Ambua Nest Realty SaaS — every workspace is isolated by agency_id. New agencies start with a 1-month (30-day) free trial.</p></div>
           <div className="flex gap-2"><a href="/" className="bg-white text-[#0F3D2E] font-bold px-4 py-2.5 rounded-xl text-sm">← Main workspace</a><button onClick={load} className="bg-white/10 border border-white/20 font-bold px-4 py-2.5 rounded-xl text-sm">↻ Refresh</button></div>
         </div>
       </header>
@@ -71,7 +71,7 @@ export default function PlatformPage() {
                             <select value={a.plan} onChange={e => act(a, "plan", { plan: e.target.value })} className="text-[10px] font-bold border border-slate-300 rounded-lg px-1.5 py-1.5">
                               {Object.entries(data.plans).map(([k, p]) => <option key={k} value={k}>{p.label}</option>)}
                             </select>
-                            <button onClick={() => act(a, "trial", { days: 14 })} className="text-[10px] font-bold bg-sky-50 text-sky-800 border border-sky-200 px-2 py-1.5 rounded-lg">+14d trial</button>
+                            <button onClick={() => act(a, "trial", { days: 30 })} className="text-[10px] font-extrabold bg-sky-50 text-sky-800 border border-sky-200 px-2 py-1.5 rounded-lg" title="Grant an extra 30-day (1-month) free trial — stacks onto any remaining trial time">+30-day trial</button>
                             {a.status === "suspended" ? <button onClick={() => act(a, "resume")} className="text-[10px] font-bold bg-white border border-slate-300 px-2 py-1.5 rounded-lg">Resume</button> : <button onClick={() => act(a, "suspend")} className="text-[10px] font-bold bg-red-50 text-red-700 border border-red-200 px-2 py-1.5 rounded-lg">Suspend</button>}
                             <button onClick={() => openWorkspace(a)} className="text-[10px] font-bold bg-slate-900 text-white px-2 py-1.5 rounded-lg">Open →</button>
                           </div>
