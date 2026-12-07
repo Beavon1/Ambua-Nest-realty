@@ -59,7 +59,41 @@ export function newAgencySecret() {
 }
 
 /* ------------------------------------------------------------------ agency resolution */
-export const AGENCY_COOKIE = "anr_agency";
+/**
+ * Strict session binding.
+ * A session is a SIGNED cookie: `${slug}.${hmac}`. It can only ever name the agency
+ * that authenticated at /api/agencies/auth. The former `x-agency` header and
+ * `/api/agencies/switch` escape hatches are removed, so nobody (not even the
+ * Platform Owner) can read another agency's workspace by supplying an id.
+ */
+export const AGENCY_COOKIE = "anr_session";
+const SESSION_SECRET = process.env.SESSION_SECRET || "anr-session-v1-fixed";
+
+export function signSession(slug: string, maxAgeSec = 60 * 60 * 24 * 30): string {
+  const payload = `${String(slug).toLowerCase().trim()}.${Math.floor(Date.now() / 1000) + maxAgeSec}`;
+  const sig = createHash("sha256").update(`${payload}::${SESSION_SECRET}`).digest("hex").slice(0, 32);
+  return `${payload}.${sig}`;
+}
+
+/** Returns the slug when the signature is valid and unexpired, else null. */
+export function verifySession(value: string): string | null {
+  if (!value || !value.includes(".")) return null;
+  const parts = value.split(".");
+  if (parts.length !== 3) return null;
+  const [slug, exp, sig] = parts;
+  const payload = `${slug}.${exp}`;
+  const expected = createHash("sha256").update(`${payload}::${SESSION_SECRET}`).digest("hex").slice(0, 32);
+  if (sig !== expected) return null;
+  if (!/^\d+$/.test(exp) || Number(exp) * 1000 < Date.now()) return null;
+  return slug || null;
+}
+
+export function sessionCookie(slug: string, maxAgeSec = 60 * 60 * 24 * 30): string {
+  return `${AGENCY_COOKIE}=${encodeURIComponent(signSession(slug, maxAgeSec))}; Path=/; Max-Age=${maxAgeSec}; SameSite=Lax; HttpOnly`;
+}
+export function clearSessionCookie(): string {
+  return `${AGENCY_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax; HttpOnly`;
+}
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function readCookie(req: NextRequest, name: string): string {
@@ -94,17 +128,18 @@ export async function agencyBySlug(slug: string) {
 
 /**
  * Resolve the active agency for a request.
- * Priority: x-agency header (server-to-server) → anr_agency cookie (slug or uuid) → primary.
- * The primary agency is ALWAYS accessible without a password (original behaviour).
+ * Strictly: signed session cookie (own agency) → otherwise the password-free primary
+ * Ambua Nest Realty workspace. No header, query or switch endpoint can select a
+ * different agency, so the Platform Owner cannot open another agency's data.
  */
 export async function resolveAgency(req: NextRequest): Promise<AgencyRow> {
-  const header = (req.headers.get("x-agency") || "").trim();
-  const cookie = readCookie(req, AGENCY_COOKIE);
-  const candidate = header || cookie;
-  if (candidate) {
-    const found = UUID.test(candidate) ? await agencyById(candidate) : await agencyBySlug(candidate);
+  // Only a correctly signed session cookie may select a workspace.
+  const slug = verifySession(readCookie(req, AGENCY_COOKIE));
+  if (slug) {
+    const found = await agencyBySlug(slug);
     if (found) return found;
   }
+  // No (valid) session → the password-free primary Ambua Nest Realty workspace.
   const pid = await primaryAgencyId();
   return (await agencyById(pid)) as AgencyRow;
 }

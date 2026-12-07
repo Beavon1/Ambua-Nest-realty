@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { apiGet, apiPut, apiPost } from "@/lib/safe-fetch";
 
-type Row = { id: string; slug: string; name: string; ownerName: string; email: string; phone: string; plan: string; planLabel: string; unitLimit: number; units: number; overLimit: boolean; status: string; writable: boolean; daysLeft: number; currentPeriodEnd: string | null; trialEndsAt: string | null; graceDays: number; monthlyFeeKes: number; isPrimary: boolean; notes: string };
+type Row = { id: string; name: string; owner: string; email: string; phone: string; plan: string; planLabel: string; unit_limit: number; unit_count: number; over_limit: boolean; status: string; writable: boolean; days_left: number; current_period_end: string | null; trial_ends_at: string | null; grace_days: number; fee: number; is_primary: boolean };
 type Till = { tillNumber: string; tillName: string; webhookKey: string; webhookPath: string };
 type Receipt = { id: string; mpesaCode: string; amount: number; payerName: string; payerPhone: string; source: string; status: string; redeemedAt: string | null; receivedAt: string };
 type Claim = { id: string; agencyId: string; agencyName: string; mpesaCode: string; amount: number; months: number; status: string; note: string; createdAt: string };
@@ -110,17 +110,12 @@ export default function PlatformPage() {
     if (r.ok) { say(action === "confirm" ? `✅ ${c.agencyName} renewed ${r.data?.months || c.months} month(s)` : `Claim ${c.mpesaCode} rejected`); load(); }
     else say(`❌ ${r.data?.error || r.error}`);
   }
-  async function openWorkspace(row: Row) {
-    const r = await apiPost<any>("/api/agencies/switch", { slug: row.slug });
-    if (r.ok) window.location.href = "/"; else say(`❌ ${r.data?.error || r.error}`);
-  }
-
   return (
     <div className="min-h-screen bg-slate-100">
       {toast && <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[10000] bg-slate-900 text-white px-5 py-3 rounded-xl shadow-2xl text-sm">{toast}</div>}
       <header className="bg-[#0F3D2E] text-white">
         <div className="max-w-7xl mx-auto px-4 py-4 flex flex-wrap items-center justify-between gap-3">
-          <div><div className="text-[11px] uppercase tracking-wider text-amber-300 font-bold">Platform Owner</div><h1 className="text-xl font-extrabold">Agency Billing & Subscriptions</h1><p className="text-xs text-emerald-200">Ambua Nest Realty SaaS — every workspace is isolated by agency_id. New agencies start with a 1-month (30-day) free trial.</p>
+          <div><div className="text-[11px] uppercase tracking-wider text-amber-300 font-bold">Platform Owner</div><h1 className="text-xl font-extrabold">Agency Billing & Subscriptions</h1><p className="text-xs text-emerald-200">Ambua Nest Realty SaaS — subscription & billing metadata only. Agencies’ operational data (tenants, payments, agreements, photos) stays private and cannot be opened from here. New agencies get a 1-month (30-day) free trial.</p>
             <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px]">
               <span className="font-bold text-emerald-300">Agent signup link:</span>
               <code className="bg-white/10 border border-white/20 rounded-lg px-2 py-0.5 font-mono text-white">{signupUrl()}</code>
@@ -153,11 +148,11 @@ export default function PlatformPage() {
                   <tbody>
                     {data.agencies.map(a => (
                       <tr key={a.id} className="border-t border-slate-100 align-top">
-                        <td className="px-4 py-3"><div className="font-extrabold">{a.name}{a.isPrimary && <span className="ml-2 text-[9px] font-extrabold bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded-full">PLATFORM OWNER</span>}</div><div className="text-[11px] text-slate-500">{a.ownerName} • {a.email || "no email"} • {a.phone || "no phone"}</div><div className="text-[10px] text-slate-400 font-mono">/{a.slug}</div></td>
-                        <td className="px-3 py-3 text-center"><span className="text-[11px] font-bold bg-slate-100 px-2 py-1 rounded-full">{a.planLabel}</span><div className="text-[10px] text-slate-500 mt-0.5">KSh {a.monthlyFeeKes.toLocaleString("en-KE")}/mo</div></td>
-                        <td className="px-3 py-3 text-center"><div className={`font-extrabold ${a.overLimit ? "text-red-600" : "text-slate-900"}`}>{a.units}{a.unitLimit ? ` / ${a.unitLimit}` : ""}</div>{a.overLimit && <div className="text-[9px] font-extrabold text-red-600">OVER LIMIT</div>}</td>
+                        <td className="px-4 py-3"><div className="font-extrabold">{a.name}{a.is_primary && <span className="ml-2 text-[9px] font-extrabold bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded-full">PLATFORM OWNER</span>}</div><div className="text-[11px] text-slate-500">{a.owner} • {a.email || "no email"} • {a.phone || "no phone"}</div><div className="text-[10px] text-slate-400">Billing metadata only — operational data stays private to the agency</div></td>
+                        <td className="px-3 py-3 text-center"><span className="text-[11px] font-bold bg-slate-100 px-2 py-1 rounded-full">{a.planLabel}</span><div className="text-[10px] text-slate-500 mt-0.5">KSh {a.fee.toLocaleString("en-KE")}/mo</div></td>
+                        <td className="px-3 py-3 text-center"><div className={`font-extrabold ${a.over_limit ? "text-red-600" : "text-slate-900"}`}>{a.unit_count}{a.unit_limit ? ` / ${a.unit_limit}` : ""}</div>{a.over_limit && <div className="text-[9px] font-extrabold text-red-600">OVER LIMIT</div>}</td>
                         <td className="px-3 py-3 text-center"><span className={`text-[10px] font-extrabold px-2 py-1 rounded-full ${badge(a.status)}`}>{a.status.toUpperCase()}</span>{a.writable ? <div className="text-[9px] text-emerald-700 mt-0.5">writes enabled</div> : <div className="text-[9px] text-red-600 mt-0.5">writes locked</div>}</td>
-                        <td className="px-3 py-3 text-center text-[11px]">{a.status === "trial" ? `Trial ends ${fmtDate(a.trialEndsAt)}` : `Renews ${fmtDate(a.currentPeriodEnd)}`}<div className="text-[10px] text-slate-400">{a.daysLeft > 0 ? `${a.daysLeft} day(s) left` : "lapsed"}</div></td>
+                        <td className="px-3 py-3 text-center text-[11px]">{a.status === "trial" ? `Trial ends ${fmtDate(a.trial_ends_at)}` : `Renews ${fmtDate(a.current_period_end)}`}<div className="text-[10px] text-slate-400">{a.days_left > 0 ? `${a.days_left} day(s) left` : "lapsed"}</div></td>
                         <td className="px-3 py-3">
                           <div className="flex flex-wrap gap-1.5 justify-center">
                             <button disabled={busy === a.id + "renew"} onClick={() => act(a, "renew", { months: 1 })} className="text-[10px] font-extrabold bg-emerald-600 text-white px-2 py-1.5 rounded-lg">✓ Renew 1 mo</button>
@@ -167,9 +162,8 @@ export default function PlatformPage() {
                             </select>
                             <button onClick={() => act(a, "trial", { days: 30 })} className="text-[10px] font-extrabold bg-sky-50 text-sky-800 border border-sky-200 px-2 py-1.5 rounded-lg" title="Grant an extra 30-day (1-month) free trial — stacks onto any remaining trial time">+30-day trial</button>
                             {a.status === "suspended" ? <button onClick={() => act(a, "resume")} className="text-[10px] font-bold bg-white border border-slate-300 px-2 py-1.5 rounded-lg">Resume</button> : <button onClick={() => act(a, "suspend")} className="text-[10px] font-bold bg-red-50 text-red-700 border border-red-200 px-2 py-1.5 rounded-lg">Suspend</button>}
-                            <button onClick={() => openWorkspace(a)} className="text-[10px] font-bold bg-slate-900 text-white px-2 py-1.5 rounded-lg">Open →</button>
                           </div>
-                          <div className="text-[9px] text-slate-400 mt-1 text-center">Grace {a.graceDays} days after expiry</div>
+                          <div className="text-[9px] text-slate-400 mt-1 text-center">Grace {a.grace_days} days after expiry</div>
                         </td>
                       </tr>
                     ))}

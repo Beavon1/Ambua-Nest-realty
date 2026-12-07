@@ -10,7 +10,12 @@ export const dynamic = "force-dynamic";
 
 const slugify = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
 
-/** GET /api/agencies — PLATFORM OWNER ONLY: every agency with plan, status, unit counts, renewal date. */
+/**
+ * GET /api/agencies — PLATFORM OWNER ONLY.
+ * Returns SaaS billing metadata + an integer active-unit COUNT per agency.
+ * PRIVACY: never returns tenant details, plot names, rent amounts, agreements,
+ * photos, vacate notices or any agency secret (e.g. another agency's SMS webhook key).
+ */
 export const GET = withApi(async (req: NextRequest) => {
   const me = await resolveAgency(req);
   if (!me.isPrimary) return jsonError("Platform Owner access only", 403);
@@ -21,31 +26,53 @@ export const GET = withApi(async (req: NextRequest) => {
   const out = rows.map((a: any) => {
     const sub = subscriptionOf(a);
     const plan = planOf(a.plan);
-    const units = unitMap.get(a.id) || 0;
+    const unitCount = unitMap.get(a.id) || 0;
     const limit = PLANS[plan].unitLimit;
+    // Whitelisted billing fields ONLY.
     return {
-      id: a.id, slug: a.slug, name: a.name, ownerName: a.ownerName, email: a.email, phone: a.phone,
-      plan, planLabel: PLANS[plan].label, unitLimit: limit, units, overLimit: limit > 0 && units > limit,
-      status: sub.status, writable: sub.writable, daysLeft: sub.daysLeft,
-      currentPeriodEnd: a.currentPeriodEnd, trialEndsAt: a.trialEndsAt, graceDays: a.graceDays,
-      monthlyFeeKes: a.monthlyFeeKes, isPrimary: a.isPrimary, notes: a.notes, createdAt: a.createdAt,
+      id: a.id,
+      name: a.name,
+      owner: a.ownerName || "",
+      email: a.email || "",
+      phone: a.phone || "",
+      plan,
+      planLabel: PLANS[plan].label,
+      status: sub.status,
+      trial_ends_at: a.trialEndsAt,
+      current_period_end: a.currentPeriodEnd,
+      fee: a.monthlyFeeKes,
+      unit_count: unitCount,
+      unit_limit: limit,
+      over_limit: limit > 0 && unitCount > limit,
+      days_left: sub.daysLeft,
+      writable: sub.writable,
+      is_primary: !!a.isPrimary,
+      grace_days: a.graceDays,
+      created_at: a.createdAt,
     };
   });
   const totals = {
     agencies: out.length,
-    units: out.reduce((s, a) => s + a.units, 0),
+    units: out.reduce((s, a) => s + a.unit_count, 0),
     active: out.filter(a => a.status === "active" || a.status === "trial").length,
     grace: out.filter(a => a.status === "grace").length,
     expired: out.filter(a => a.status === "expired" || a.status === "suspended").length,
-    mrr: out.filter(a => a.status === "active").reduce((s, a) => s + a.monthlyFeeKes, 0),
+    mrr: out.filter(a => a.status === "active").reduce((s, a) => s + a.fee, 0),
   };
+  // Subscription-only payment data (Tills & pending renewal claims) — no operational data.
   const pay = await subscriptionPaymentSummary();
   const key = await platformWebhookKey();
   const cfg = tillConfig(me as any);
+  const nameById = new Map(out.map(a => [a.id, a.name]));
   return jsonOk({
-    ok: true, agencies: out, plans: PLANS, totals,
+    ok: true,
+    agencies: out,
+    plans: PLANS,
+    totals,
     till: { tillNumber: cfg.tillNumber || TILL_NUMBER, tillName: cfg.tillName || TILL_NAME, webhookKey: key, webhookPath: "/api/platform/till-sms" },
-    receipts: pay.receipts, claims: pay.claims.map((c: any) => ({ ...c, agencyName: out.find(a => a.id === c.agencyId)?.name || "—" })), paymentTotals: pay.totals,
+    receipts: pay.receipts.map(r => ({ id: r.id, mpesaCode: r.mpesaCode, amount: r.amount, payerName: r.payerName, payerPhone: r.payerPhone, source: r.source, status: r.status, receivedAt: r.receivedAt, redeemedAt: r.redeemedAt })),
+    claims: pay.claims.map((c: any) => ({ id: c.id, agencyId: c.agencyId, agencyName: nameById.get(c.agencyId) || "—", mpesaCode: c.mpesaCode, amount: c.amount, months: c.months, status: c.status, note: c.note, createdAt: c.createdAt })),
+    paymentTotals: pay.totals,
   });
 });
 

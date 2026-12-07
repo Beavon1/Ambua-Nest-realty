@@ -44,6 +44,14 @@ export const PUT = withApi(async (req: NextRequest) => {
   } else {
     return jsonError("action must be renew|plan|trial|suspend|resume", 400);
   }
-  const [row] = await db.update(agencies).set(patch).where(eq(agencies.id, id)).returning();
-  return jsonOk({ ok: true, agency: row });
+  const [row]: any[] = await db.update(agencies).set(patch).where(eq(agencies.id, id)).returning();
+  // Billing metadata only — never echo the agency's rows/secrets back.
+  return jsonOk({
+    ok: true,
+    agency: {
+      id: row.id, name: row.name, owner: row.ownerName || "", email: row.email || "", phone: row.phone || "",
+      plan: planOf(row.plan), status: row.status, trial_ends_at: row.trialEndsAt,
+      current_period_end: row.currentPeriodEnd, fee: row.monthlyFeeKes, is_primary: !!row.isPrimary,
+    },
+  });
 });

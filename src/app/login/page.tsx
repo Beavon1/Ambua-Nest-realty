@@ -23,6 +23,16 @@ export default function LoginPage() {
     <div className="min-h-screen bg-[#0F3D2E] flex items-center justify-center p-4">
       <div className="bg-white rounded-3xl w-full max-w-sm p-7 shadow-2xl">
         <div className="text-center"><div className="text-3xl">🏠</div><h1 className="font-extrabold text-lg text-[#0F3D2E] mt-2">Agency sign in</h1><p className="text-xs text-slate-500">Ambua Nest Realty SaaS</p></div>
+        {/* Privacy & isolation notice */}
+        <div className="mt-3 text-left bg-emerald-50 border-2 border-emerald-400 rounded-xl p-3">
+          <div className="flex items-center gap-1.5">
+            <span>🔒</span>
+            <span className="font-extrabold text-emerald-900 text-[12px] uppercase tracking-wide">100% Private &amp; Isolated Agency Workspace</span>
+          </div>
+          <p className="text-[11px] leading-relaxed text-emerald-900 mt-1">
+            <b>Strict Privacy &amp; Data Isolation:</b> Your agency&rsquo;s plots, tenants, rent payments, agreements, and photos are completely private to your account. Even the platform developer cannot access or view your operational records.
+          </p>
+        </div>
         {current && <div className="mt-3 text-[11px] bg-slate-50 border border-slate-200 rounded-xl p-2 text-center">Current workspace: <b>{current.name}</b><div className="text-slate-500">{current.planLabel} • {current.status} • {current.units}{current.unitLimit ? ` / ${current.unitLimit}` : ""} units</div></div>}
         <form onSubmit={submit} className="mt-4 space-y-3">
           <div><label className="text-xs font-bold text-slate-600">Email</label><input required type="email" value={f.email} onChange={e => setF({ ...f, email: e.target.value })} className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-3" /></div>

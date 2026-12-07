@@ -343,7 +343,6 @@ export default function Home() {
   const [notifUnread, setNotifUnread] = useState(0);
   const [showNotifs, setShowNotifs] = useState(false);
   const [agencyMeta, setAgencyMeta] = useState<AgencyMeta | null>(null);
-  const [agenciesList, setAgenciesList] = useState<any[]>([]);
   const [showRenewal, setShowRenewal] = useState(false);
   const [renewSms, setRenewSms] = useState("");
   const [renewBusy, setRenewBusy] = useState(false);
@@ -573,10 +572,6 @@ export default function Home() {
         setSForm(mapped);
         if (s.agency) {
           setAgencyMeta(s.agency);
-          if (s.agency.isPrimary) {
-            const ar = await apiGet<any>("/api/agencies");
-            if (ar.ok && ar.data?.agencies) setAgenciesList(ar.data.agencies);
-          }
         }
       }
       if (vr.ok && Array.isArray(vr.data)) setVacantUnits(vr.data);
@@ -2151,13 +2146,12 @@ The deadline will default to the 5th of next month, latest by 2:00 PM, and Admin
                   {uniquePlots.map(pn => <option key={pn} value={`caretaker:${pn}`} className="text-slate-900">🧑‍🔧 Caretaker: {pn}</option>)}
                 </select>
                 {agencyMeta && (
-                <select value={agencyMeta.slug} onChange={async e => { const slug = e.target.value; if (slug === "__platform") { window.location.href = "/platform"; return; } if (slug === "__register") { window.location.href = "/register"; return; } if (slug === "__login") { window.location.href = "/login"; return; } const r = await apiPost<any>("/api/agencies/switch", { slug }); if (r.ok) window.location.reload(); else showToast(`❌ ${r.data?.error || r.error}`); }} className="bg-white/10 text-white font-semibold text-sm px-3 py-2.5 rounded-xl border border-white/20 outline-none max-w-[220px]" title="Workspace">
-                  <option value={agencyMeta.slug} className="text-slate-900">🏢 {agencyMeta.name} · {agencyMeta.planLabel}</option>
-                  {agenciesList.filter(a => a.slug !== agencyMeta.slug).map(a => <option key={a.id} value={a.slug} className="text-slate-900">↔ {a.name} ({a.units}{a.unitLimit ? `/${a.unitLimit}` : ""})</option>)}
-                  {agencyMeta.isPrimary && <option value="__platform" className="text-slate-900">👑 Platform Owner — billing & agencies</option>}
-                  <option value="__register" className="text-slate-900">＋ Register new agency</option>
-                  <option value="__login" className="text-slate-900">🔑 Agency sign in</option>
-                </select>
+                <span className="bg-white/10 text-white font-semibold text-sm px-3 py-2.5 rounded-xl border border-white/20 max-w-[240px] truncate" title="Your workspace — switching is disabled for privacy">
+                  🏢 {agencyMeta.name} · {agencyMeta.planLabel}
+                </span>
+              )}
+              {agencyMeta?.isPrimary && (
+                <a href="/platform" className="bg-amber-400 hover:bg-amber-300 text-[#0F3D2E] font-extrabold text-sm px-4 py-2.5 rounded-xl" title="SaaS billing & subscription metadata only">👑 Platform</a>
               )}
               <button onClick={() => setActiveTab("backup")} className="bg-white/10 hover:bg-white/20 text-white font-semibold text-sm px-4 py-2.5 rounded-xl border border-white/20">✏️ Edit Agency Info</button>
                 <button onClick={fetchAll} className="bg-white/10 hover:bg-white/20 text-white font-semibold text-sm px-4 py-2.5 rounded-xl border border-white/20">↻ Refresh</button>

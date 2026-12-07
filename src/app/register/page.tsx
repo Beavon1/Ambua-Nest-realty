@@ -22,9 +22,12 @@ export default function RegisterPage() {
     if (r.ok && r.data?.agency) { setDone(r.data.agency); }
     else setMsg(r.data?.error || r.error || "Registration failed");
   }
+  /** Establish the new agency's own signed session, then open its workspace. */
   async function openWorkspace() {
     if (!done) return;
-    await apiPost("/api/agencies/switch", { slug: done.slug });
+    const r = await apiPost("/api/agencies/auth", { email: done.email, password: f.password });
+    if (r.ok) { window.location.href = "/"; return; }
+    setMsg(r.data?.error || r.error || "Could not open your workspace — please sign in.");
     window.location.href = "/login";
   }
 
@@ -36,6 +39,22 @@ export default function RegisterPage() {
           <h1 className="text-2xl font-extrabold mt-2">Start Your 1-Month (30-Day) Free Trial</h1>
           <p className="text-amber-300 font-extrabold text-sm mt-1">No Upfront Payment Required</p>
           <p className="text-emerald-200 text-xs mt-1">Ambua Nest Realty Property Management — multi-tenant SaaS. Full access to every feature in your chosen tier for 30 days, then the monthly subscription below applies.</p>
+
+          {/* Privacy & isolation notice */}
+          <div className="mt-4 text-left bg-emerald-950/50 border-2 border-emerald-400 rounded-2xl p-4">
+            <div className="flex items-center gap-2">
+              <span className="text-lg">🔒</span>
+              <span className="font-extrabold text-emerald-100 text-sm uppercase tracking-wide">100% Private &amp; Isolated Agency Workspace</span>
+            </div>
+            <p className="text-[11.5px] leading-relaxed text-emerald-100 mt-1.5">
+              <b>Strict Privacy &amp; Data Isolation:</b> Your agency&rsquo;s plots, tenants, rent payments, agreements, and photos are completely private to your account. Even the platform developer cannot access or view your operational records.
+            </p>
+            <div className="flex flex-wrap gap-1.5 mt-2 text-[10px] font-bold">
+              <span className="bg-emerald-500/20 text-emerald-100 border border-emerald-400/40 px-2 py-0.5 rounded-full">🔐 Private by agency_id</span>
+              <span className="bg-emerald-500/20 text-emerald-100 border border-emerald-400/40 px-2 py-0.5 rounded-full">🚫 No cross-agency access</span>
+              <span className="bg-emerald-500/20 text-emerald-100 border border-emerald-400/40 px-2 py-0.5 rounded-full">👑 Developer sees billing only</span>
+            </div>
+          </div>
         </div>
 
         {done ? (
@@ -68,6 +87,9 @@ export default function RegisterPage() {
                 </div>
               </div>
               {msg && <div className="bg-red-50 border border-red-200 text-red-700 text-xs rounded-xl p-2">{msg}</div>}
+              <div className="bg-emerald-50 border border-emerald-300 rounded-xl p-2.5 text-[11px] text-emerald-900">
+                🔒 <b>100% Private &amp; Isolated Agency Workspace</b> — Strict Privacy &amp; Data Isolation: your agency's plots, tenants, rent payments, agreements and photos are completely private to your account. Even the platform developer cannot access or view your operational records.
+              </div>
               <button disabled={busy} className="w-full bg-amber-500 text-[#0F3D2E] font-extrabold py-3.5 rounded-xl disabled:opacity-60">{busy ? "Creating…" : "Start my 1-month free trial"}</button>
               <p className="text-[11px] text-slate-500 text-center">Already registered? <a href="/login" className="font-bold underline">Sign in</a> · Platform owner? <a href="/platform" className="font-bold underline">Billing dashboard</a></p>
             </form>
