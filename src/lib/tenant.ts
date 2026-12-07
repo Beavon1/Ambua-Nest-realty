@@ -26,6 +26,7 @@ export type AgencyRow = {
   id: string; slug: string; name: string; ownerName: string | null; email: string | null; phone: string | null;
   plan: string; status: string; trialEndsAt: Date | null; currentPeriodEnd: Date | null;
   graceDays: number; monthlyFeeKes: number; isPrimary: boolean; notes: string | null;
+  tillNumber?: string | null; tillName?: string | null; platformWebhookKey?: string | null;
 };
 
 /** Effective subscription state, computed from dates (never trusts a stale status field). */

@@ -47,7 +47,7 @@ export default function RegisterPage() {
               {new Date(done.trialEndsAt).toLocaleDateString("en-KE", { day: "numeric", month: "long", year: "numeric" })}.
             </p>
             <p className="text-sm text-slate-700 mt-1">Plan: <b>{done.planLabel || done.plan}</b> — after the trial, <b>KSh {Number(done.monthlyFeeKes || 0).toLocaleString("en-KE")} / month</b>. No upfront payment was required.</p>
-            <p className="text-[11px] text-slate-500 mt-1">Renew anytime via M-Pesa Paybill 247247 (Account AMBUA-NEST) or ask the platform owner to extend.</p>
+            <p className="text-[11px] text-slate-500 mt-1">Renew anytime: pay via <b>M-Pesa Buy Goods — Till Number 9597373 (Till Name: Beavon Atambo)</b>, then send your M-Pesa confirmation code to activate/renew.</p>
             <button onClick={openWorkspace} className="mt-4 bg-[#0F3D2E] text-white font-extrabold px-6 py-3 rounded-xl">Open my workspace →</button>
           </div>
         ) : (

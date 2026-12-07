@@ -345,6 +345,9 @@ export default function Home() {
   const [agencyMeta, setAgencyMeta] = useState<AgencyMeta | null>(null);
   const [agenciesList, setAgenciesList] = useState<any[]>([]);
   const [showRenewal, setShowRenewal] = useState(false);
+  const [renewSms, setRenewSms] = useState("");
+  const [renewBusy, setRenewBusy] = useState(false);
+  const [renewResult, setRenewResult] = useState<null | { outcome: string; message?: string; months?: number; code?: string; amount?: number }>(null);
 
   // Role access (direct links) + startup PIN lock
   const [roleMode, setRoleMode] = useState<{ type: "admin" | "caretaker" | "landlord"; plot?: string }>({ type: "admin" });
@@ -1856,6 +1859,28 @@ export default function Home() {
     const r = await apiPost<Tenant>("/api/tenants/vacate", { id: t.id, action: "ack-sent" });
     if (r.ok && r.data) { setTenants(prev => prev.map(x => x.id === t.id ? r.data! : x)); if (vacateNoticeTenant?.id === t.id) setVacateNoticeTenant(r.data); showToast("✓ Marked: notice confirmation sent"); }
   }
+  /* ---------- Subscription renewal by pasted M-Pesa Till SMS ---------- */
+  async function submitRenewalSms() {
+    const text = renewSms.trim();
+    if (!text) { showToast("Paste your M-Pesa confirmation SMS first"); return; }
+    setRenewBusy(true);
+    const r = await apiPost<any>("/api/agencies/renew", { text });
+    setRenewBusy(false);
+    const d: any = r.data || {};
+    if (r.ok && d.outcome === "renewed") {
+      setRenewResult({ outcome: "renewed", months: d.months, code: d.code, amount: d.amount });
+      showToast(`✅ Renewed ${d.months} month(s) — subscription active`);
+      setRenewSms(""); fetchAll();
+    } else if (r.ok && d.outcome === "pending") {
+      setRenewResult({ outcome: "pending", code: d.code, amount: d.amount, message: d.message });
+      showToast("📨 Claim saved — the platform owner will confirm it");
+      setRenewSms("");
+    } else {
+      setRenewResult({ outcome: "error", message: d.error || r.error || "Could not verify this SMS" });
+      showToast(`❌ ${d.error || r.error || "Could not verify this SMS"}`);
+    }
+  }
+
   /* ---------- Bulk SMS paste & auto-match (Landlord + Admin) ---------- */
   async function autoMatchSms() {
     const text = smsPaste.trim();
@@ -2053,8 +2078,22 @@ The deadline will default to the 5th of next month, latest by 2:00 PM, and Admin
               <div className="flex justify-between bg-slate-50 p-3 rounded-xl"><span>Units</span><b>{agencyMeta.units}{agencyMeta.unitLimit ? ` / ${agencyMeta.unitLimit}` : " / ∞"}</b></div>
               <div className="bg-[#0F3D2E] text-white p-3 rounded-xl text-xs">
                 <div className="font-extrabold">Pay via M-Pesa</div>
-                <div>Paybill <b>247247</b> • Account <b>AMBUA-NEST</b></div>
-                <div className="text-emerald-200 mt-1">Use your workspace name “{agencyMeta.name}” as the reference, then send the code to the platform owner for one-click renewal approval.</div>
+                <div>Safaricom M-Pesa <b>Buy Goods</b> — Till Number <b>9597373</b> (Till Name: <b>Beavon Atambo</b>)</div>
+                <div className="text-emerald-200 mt-1">Pay via M-Pesa Buy Goods — Till Number: 9597373 (Till Name: Beavon Atambo), then send your M-Pesa confirmation code to activate/renew. Paste it below to auto-renew instantly.</div>
+              </div>
+              <div className="border-2 border-emerald-400 rounded-xl p-3 bg-emerald-50/40">
+                <div className="font-extrabold text-emerald-900 text-sm">📲 Paste M-Pesa Confirmation SMS to Auto-Renew</div>
+                <div className="text-[11px] text-slate-600 mt-0.5">Till Number: <b>9597373</b> — Till Name: <b>Beavon Atambo</b>. Paste the SMS you received after paying; your workspace renews instantly.</div>
+                <textarea value={renewSms} onChange={e => { setRenewSms(e.target.value); setRenewResult(null); }} placeholder="e.g. QK7X9P2M4N Confirmed. Ksh3,500.00 received from MERCY CHEBET 0711222333 on 7/1/27 at 9:12 AM. New M-PESA balance is Ksh..." className="mt-2 w-full border border-slate-300 rounded-xl px-3 py-2 text-sm min-h-[80px] font-mono outline-none focus:border-emerald-500 bg-white" />
+                <button disabled={renewBusy} onClick={submitRenewalSms} className="mt-2 w-full bg-emerald-600 text-white font-extrabold py-3 rounded-xl text-sm disabled:opacity-60">{renewBusy ? "Verifying…" : "✅ Verify & Auto-Renew"}</button>
+                {renewResult && (
+                  <div className={`mt-2 rounded-xl p-2.5 text-[11px] font-semibold ${renewResult.outcome === "renewed" ? "bg-emerald-100 text-emerald-900 border border-emerald-300" : renewResult.outcome === "pending" ? "bg-amber-100 text-amber-900 border border-amber-300" : "bg-red-100 text-red-800 border border-red-300"}`}>
+                    {renewResult.outcome === "renewed" && <>✅ Renewed {renewResult.months} month(s) — code {renewResult.code} ({fmt(Number(renewResult.amount || 0))}). Your subscription is active.</>}
+                    {renewResult.outcome === "pending" && <>📨 Claim saved for code {renewResult.code}. {renewResult.message || "The platform owner will confirm it, or it auto-approves when the Till SMS arrives."}</>}
+                    {renewResult.outcome === "error" && <>❌ {renewResult.message}</>}
+                    {renewResult.outcome !== "renewed" && <div className="text-[10px] font-normal text-slate-500 mt-1">Codes already redeemed by another agency are rejected automatically.</div>}
+                  </div>
+                )}
               </div>
               {agencyMeta.isPrimary
                 ? <a href="/platform" className="block text-center bg-amber-500 text-[#0F3D2E] font-extrabold py-3 rounded-xl">👑 Open Platform billing</a>
@@ -2304,7 +2343,7 @@ The deadline will default to the 5th of next month, latest by 2:00 PM, and Admin
                     <div className="text-[11px] text-amber-800">
                       {agencyMeta.planLabel} plan • full access until{" "}
                       <b>{new Date(agencyMeta.trialEndsAt || Date.now()).toLocaleDateString("en-KE", { day: "numeric", month: "short", year: "numeric" })}</b>
-                      {" "}• then KSh {agencyMeta.monthlyFeeKes.toLocaleString("en-KE")}/month • Paybill 247247 (Account AMBUA-NEST)
+                      {" "}• then KSh {agencyMeta.monthlyFeeKes.toLocaleString("en-KE")}/month • Pay via M-Pesa Buy Goods — Till Number: 9597373 (Till Name: Beavon Atambo)
                     </div>
                   </div>
                 </div>
@@ -2334,8 +2373,19 @@ The deadline will default to the 5th of next month, latest by 2:00 PM, and Admin
               <p className="text-xs text-red-700 mt-1">Renew to unlock adding tenants, payments, agreements and all write actions. Your data is safe and remains viewable. {agencyMeta.isPrimary ? "Use the Platform Owner billing screen." : "Contact Ambua Nest Realty to renew."}</p>
               <div className="flex flex-wrap gap-2 mt-2 text-[11px]">
                 <span className="font-bold bg-white border border-red-200 rounded-lg px-2 py-1">Monthly fee: KSh {agencyMeta.monthlyFeeKes.toLocaleString("en-KE")}</span>
-                <span className="font-bold bg-white border border-red-200 rounded-lg px-2 py-1">Paybill 247247 • Account AMBUA-NEST</span>
-                {agencyMeta.isPrimary ? <a href="/platform" className="font-extrabold bg-[#0F3D2E] text-white px-3 py-1 rounded-lg">Open billing →</a> : <a href="/login" className="font-extrabold bg-[#0F3D2E] text-white px-3 py-1 rounded-lg">Workspace & billing →</a>}
+                <span className="font-bold bg-white border border-red-200 rounded-lg px-2 py-1">M-Pesa Buy Goods — Till: 9597373 (Beavon Atambo)</span>
+                {agencyMeta.isPrimary ? <a href="/platform" className="font-extrabold bg-[#0F3D2E] text-white px-3 py-1 rounded-lg">Open billing →</a> : <button onClick={() => setShowRenewal(true)} className="font-extrabold bg-[#0F3D2E] text-white px-3 py-1 rounded-lg">View renewal details →</button>}
+              </div>
+              <div className="mt-3 border-2 border-red-300 rounded-xl p-3 bg-white">
+                <div className="text-xs font-extrabold text-slate-900">📲 Paste M-Pesa Confirmation SMS to Auto-Renew</div>
+                <div className="text-[11px] text-slate-600">Pay via M-Pesa Buy Goods — Till Number: <b>9597373</b> (Till Name: <b>Beavon Atambo</b>), then send your M-Pesa confirmation code to activate/renew.</div>
+                <textarea value={renewSms} onChange={e => { setRenewSms(e.target.value); setRenewResult(null); }} placeholder="Paste the full M-Pesa SMS here…" className="mt-2 w-full border border-slate-300 rounded-xl px-3 py-2 text-sm min-h-[70px] font-mono outline-none bg-white" />
+                <button disabled={renewBusy} onClick={submitRenewalSms} className="mt-2 bg-emerald-600 text-white font-extrabold px-4 py-2.5 rounded-xl text-sm disabled:opacity-60">{renewBusy ? "Verifying…" : "✅ Verify & Auto-Renew"}</button>
+                {renewResult && <div className={`mt-2 rounded-xl p-2 text-[11px] font-semibold ${renewResult.outcome === "renewed" ? "bg-emerald-100 text-emerald-900" : renewResult.outcome === "pending" ? "bg-amber-100 text-amber-900" : "bg-red-100 text-red-800"}`}>
+                  {renewResult.outcome === "renewed" && <>✅ Renewed {renewResult.months} month(s) — code {renewResult.code}. Subscription active.</>}
+                  {renewResult.outcome === "pending" && <>📨 Claim saved for {renewResult.code} — awaiting platform-owner confirmation.</>}
+                  {renewResult.outcome === "error" && <>❌ {renewResult.message}</>}
+                </div>}
               </div>
             </div>
           )

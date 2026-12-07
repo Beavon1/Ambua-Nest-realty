@@ -28,6 +28,39 @@ export const SCHEMA_SQL: string[] = [
     "created_at" timestamptz NOT NULL DEFAULT now(),
     "updated_at" timestamptz NOT NULL DEFAULT now()
   )`,
+  `ALTER TABLE "agencies" ADD COLUMN IF NOT EXISTS "till_number" text DEFAULT '9597373'`,
+  `ALTER TABLE "agencies" ADD COLUMN IF NOT EXISTS "till_name" text DEFAULT 'Beavon Atambo'`,
+  `ALTER TABLE "agencies" ADD COLUMN IF NOT EXISTS "platform_webhook_key" text DEFAULT ''`,
+  `CREATE TABLE IF NOT EXISTS "till_receipts" (
+    "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    "mpesa_code" text NOT NULL UNIQUE,
+    "amount" integer NOT NULL DEFAULT 0,
+    "payer_name" text DEFAULT '',
+    "payer_phone" text DEFAULT '',
+    "raw_sms" text DEFAULT '',
+    "source" text NOT NULL DEFAULT 'webhook',
+    "status" text NOT NULL DEFAULT 'unused',
+    "claimed_by_agency_id" uuid REFERENCES "agencies"("id") ON DELETE SET NULL,
+    "redeemed_by_agency_id" uuid REFERENCES "agencies"("id") ON DELETE SET NULL,
+    "months_granted" integer NOT NULL DEFAULT 1,
+    "received_at" timestamptz NOT NULL DEFAULT now(),
+    "redeemed_at" timestamptz
+  )`,
+  `CREATE TABLE IF NOT EXISTS "renewal_claims" (
+    "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    "agency_id" uuid NOT NULL REFERENCES "agencies"("id") ON DELETE CASCADE,
+    "mpesa_code" text NOT NULL,
+    "amount" integer NOT NULL DEFAULT 0,
+    "months" integer NOT NULL DEFAULT 1,
+    "raw_sms" text DEFAULT '',
+    "status" text NOT NULL DEFAULT 'pending',
+    "note" text DEFAULT '',
+    "created_at" timestamptz NOT NULL DEFAULT now(),
+    "reviewed_at" timestamptz
+  )`,
+  `CREATE INDEX IF NOT EXISTS "till_receipts_code_idx" ON "till_receipts" ("mpesa_code")`,
+  `CREATE INDEX IF NOT EXISTS "renewal_claims_agency_idx" ON "renewal_claims" ("agency_id", "status")`,
+  `UPDATE "agencies" SET "platform_webhook_key" = 'ANR-TILL-' || upper(substr(md5(random()::text), 1, 12)) WHERE "is_primary" = true AND ("platform_webhook_key" IS NULL OR "platform_webhook_key" = '')`,
   `INSERT INTO "agencies" ("slug","name","owner_name","email","phone","plan","status","is_primary","current_period_end","monthly_fee_kes")
      VALUES ('ambua-nest','Ambua Nest Realty Property Management','Beavon Atambo','','0722712935','pro','active',true, now() + interval '10 years', 0)
      ON CONFLICT ("slug") DO NOTHING`,
@@ -373,7 +406,7 @@ export type SchemaReport = { ok: boolean; missingTables: string[]; missingColumn
 export async function checkSchema(): Promise<SchemaReport> {
   const res: any = await db.execute(sql`
     SELECT table_name, column_name FROM information_schema.columns
-    WHERE table_schema = 'public' AND table_name IN ('plots','tenants','vacant_units','payments','notifications','settings','agreements','agreement_photos','agencies')
+    WHERE table_schema = 'public' AND table_name IN ('plots','tenants','vacant_units','payments','notifications','settings','agreements','agreement_photos','agencies','till_receipts','renewal_claims')
   `);
   const rows: { table_name: string; column_name: string }[] = res.rows ?? res;
   const have: Record<string, Set<string>> = {};

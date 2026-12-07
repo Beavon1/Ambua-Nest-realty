@@ -4,6 +4,7 @@ import { asc, eq, sql } from "drizzle-orm";
 import { NextRequest } from "next/server";
 import { withApi, jsonOk, jsonError, readJsonBody } from "@/lib/api-utils";
 import { PLAN_KEYS, PLANS, planOf, resolveAgency, subscriptionOf, hashPassword, newAgencySecret, settingsFor, TRIAL_DAYS, trialEndFrom } from "@/lib/tenant";
+import { platformWebhookKey, tillConfig, subscriptionPaymentSummary, TILL_NUMBER, TILL_NAME } from "@/lib/subscription-pay";
 
 export const dynamic = "force-dynamic";
 
@@ -38,7 +39,14 @@ export const GET = withApi(async (req: NextRequest) => {
     expired: out.filter(a => a.status === "expired" || a.status === "suspended").length,
     mrr: out.filter(a => a.status === "active").reduce((s, a) => s + a.monthlyFeeKes, 0),
   };
-  return jsonOk({ ok: true, agencies: out, plans: PLANS, totals });
+  const pay = await subscriptionPaymentSummary();
+  const key = await platformWebhookKey();
+  const cfg = tillConfig(me as any);
+  return jsonOk({
+    ok: true, agencies: out, plans: PLANS, totals,
+    till: { tillNumber: cfg.tillNumber || TILL_NUMBER, tillName: cfg.tillName || TILL_NAME, webhookKey: key, webhookPath: "/api/platform/till-sms" },
+    receipts: pay.receipts, claims: pay.claims.map((c: any) => ({ ...c, agencyName: out.find(a => a.id === c.agencyId)?.name || "—" })), paymentTotals: pay.totals,
+  });
 });
 
 /** POST /api/agencies — PUBLIC self-service registration of a new agency workspace (30-day / 1-month free trial). */

@@ -20,6 +20,10 @@ export const agencies = pgTable("agencies", {
   monthlyFeeKes: integer("monthly_fee_kes").notNull().default(1500),
   isPrimary: boolean("is_primary").notNull().default(false),
   notes: text("notes").default(""),
+  // Platform subscription collection (Safaricom M-Pesa Buy Goods / Till)
+  tillNumber: text("till_number").default("9597373"),
+  tillName: text("till_name").default("Beavon Atambo"),
+  platformWebhookKey: text("platform_webhook_key").default(""),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });
@@ -285,6 +289,42 @@ export const agreementPhotos = pgTable("agreement_photos", {
   lockedAt: timestamp("locked_at", { withTimezone: true }),
 });
 
+/**
+ * M-Pesa Till receipts for the PLATFORM subscription (Till 9597373 — Beavon Atambo).
+ * Rows arrive either from the Android SMS forwarder (POST /api/platform/till-sms)
+ * or from an agent pasting their confirmation SMS (status "pending-claim" until confirmed).
+ * mpesaCode is UNIQUE → the same code can never be redeemed twice by any agency.
+ */
+export const tillReceipts = pgTable("till_receipts", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  mpesaCode: text("mpesa_code").notNull().unique(),
+  amount: integer("amount").notNull().default(0),
+  payerName: text("payer_name").default(""),
+  payerPhone: text("payer_phone").default(""),
+  rawSms: text("raw_sms").default(""),
+  source: text("source").notNull().default("webhook"), // webhook | agent-claim
+  status: text("status").notNull().default("unused"),  // unused | redeemed | pending-claim | rejected
+  claimedByAgencyId: uuid("claimed_by_agency_id").references(() => agencies.id, { onDelete: "set null" }),
+  redeemedByAgencyId: uuid("redeemed_by_agency_id").references(() => agencies.id, { onDelete: "set null" }),
+  monthsGranted: integer("months_granted").notNull().default(1),
+  receivedAt: timestamp("received_at", { withTimezone: true }).defaultNow().notNull(),
+  redeemedAt: timestamp("redeemed_at", { withTimezone: true }),
+});
+
+/** Agent claims awaiting the Platform Owner when the Till SMS has not arrived yet. */
+export const renewalClaims = pgTable("renewal_claims", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  agencyId: uuid("agency_id").references(() => agencies.id, { onDelete: "cascade" }).notNull(),
+  mpesaCode: text("mpesa_code").notNull(),
+  amount: integer("amount").notNull().default(0),
+  months: integer("months").notNull().default(1),
+  rawSms: text("raw_sms").default(""),
+  status: text("status").notNull().default("pending"), // pending | approved | rejected
+  note: text("note").default(""),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+});
+
 export const settings = pgTable("settings", {
   id: integer("id").primaryKey(),
   agencyId: uuid("agency_id").references(() => agencies.id, { onDelete: "cascade" }).unique(),
@@ -319,5 +359,7 @@ export type VacantUnit = typeof vacantUnits.$inferSelect;
 export type Payment = typeof payments.$inferSelect;
 export type Notification = typeof notifications.$inferSelect;
 export type Agreement = typeof agreements.$inferSelect;
+export type TillReceipt = typeof tillReceipts.$inferSelect;
+export type RenewalClaim = typeof renewalClaims.$inferSelect;
 export type AgreementPhoto = typeof agreementPhotos.$inferSelect;
 export type Setting = typeof settings.$inferSelect;

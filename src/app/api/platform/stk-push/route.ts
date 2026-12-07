@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import { NextRequest } from "next/server";
 import { withApi, jsonOk, jsonError, readJsonBody } from "@/lib/api-utils";
 import { resolveAgency, PLANS, planOf } from "@/lib/tenant";
+import { TILL_NUMBER, TILL_NAME, tillConfig } from "@/lib/subscription-pay";
 
 export const dynamic = "force-dynamic";
 
@@ -19,7 +20,13 @@ export const POST = withApi(async (req: NextRequest) => {
   const amount = months * (a.monthlyFeeKes || PLANS[planOf(a.plan)].monthlyFeeKes);
   const key = process.env.DARAJA_CONSUMER_KEY, secret = process.env.DARAJA_CONSUMER_SECRET, shortcode = process.env.DARAJA_SHORTCODE, passkey = process.env.DARAJA_PASSKEY, env = process.env.DARAJA_ENV || "sandbox";
   if (!key || !secret || !shortcode || !passkey) {
-    return jsonOk({ ok: false, configured: false, amount, agency: { id: a.id, name: a.name }, message: `Daraja is not configured. Set DARAJA_CONSUMER_KEY, DARAJA_CONSUMER_SECRET, DARAJA_SHORTCODE and DARAJA_PASSKEY, or collect KSh ${amount.toLocaleString("en-KE")} via Paybill 247247 (Account AMBUA-NEST) and press "Renew".` });
+    const cfg = tillConfig(a);
+    return jsonOk({
+      ok: false, configured: false, amount,
+      till: { tillNumber: cfg.tillNumber || TILL_NUMBER, tillName: cfg.tillName || TILL_NAME, method: "M-Pesa Buy Goods (Till)" },
+      agency: { id: a.id, name: a.name },
+      message: `Daraja is not configured (optional). Pay via M-Pesa Buy Goods — Till Number: ${cfg.tillNumber || TILL_NUMBER} (Till Name: ${cfg.tillName || TILL_NAME}) for KSh ${amount.toLocaleString("en-KE")}, then send the M-Pesa confirmation code to the platform owner — or paste it in the workspace renewal box to auto-renew.`,
+    });
   }
   try {
     const base = env === "production" ? "https://api.safaricom.co.ke" : "https://sandbox.safaricom.co.ke";
@@ -41,4 +48,4 @@ export const POST = withApi(async (req: NextRequest) => {
   }
 });
 
-export const GET = withApi(async () => jsonOk({ ok: true, endpoint: "stk-push", method: "POST", body: { agencyId: "uuid", phone: "07XXXXXXXX", months: 1 } }));
+export const GET = withApi(async () => jsonOk({ ok: true, endpoint: "stk-push", method: "POST", body: { agencyId: "uuid", phone: "07XXXXXXXX", months: 1 }, till: { tillNumber: TILL_NUMBER, tillName: TILL_NAME, method: "M-Pesa Buy Goods (Till)" } }));

@@ -30,6 +30,11 @@ export default function LoginPage() {
           {msg && <div className="bg-red-50 border border-red-200 text-red-700 text-xs rounded-xl p-2">{msg}</div>}
           <button disabled={busy} className="w-full bg-[#0F3D2E] text-white font-extrabold py-3.5 rounded-xl disabled:opacity-60">{busy ? "Signing in…" : "Sign in to my agency"}</button>
         </form>
+        {current && (
+          <div className="mt-3 text-[11px] bg-emerald-50 border border-emerald-200 rounded-xl p-2 text-center text-emerald-900">
+            <b>Subscription:</b> pay via M-Pesa Buy Goods — <b>Till 9597373</b> (Till Name: <b>Beavon Atambo</b>), then paste your M-Pesa confirmation code in the workspace renewal box to activate/renew.
+          </div>
+        )}
         <div className="text-[11px] text-slate-500 text-center mt-3"><a href="/register" className="underline font-bold">Create a new agency</a> · <button onClick={exitWorkspace} className="underline font-bold">Exit to main workspace</button></div>
         <p className="text-[10px] text-slate-400 text-center mt-2">The primary Ambua Nest Realty workspace opens without a password.</p>
       </div>
