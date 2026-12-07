@@ -107,6 +107,15 @@ export const PUT = withApi(async (req: NextRequest) => {
       vacateRequestNotes: body.vacateRequestNotes ?? prev?.vacateRequestNotes ?? "",
       vacateRequestedBy: body.vacateRequestedBy ?? prev?.vacateRequestedBy ?? "",
       vacateReviewNote: body.vacateReviewNote ?? prev?.vacateReviewNote ?? "",
+    vacateNoticeDate: body.vacateNoticeDate ?? prev?.vacateNoticeDate ?? "",
+    vacateNoticeVia: body.vacateNoticeVia ?? prev?.vacateNoticeVia ?? "",
+    vacateDueDate: body.vacateDueDate ?? prev?.vacateDueDate ?? "",
+    vacateCutoffTime: body.vacateCutoffTime ?? prev?.vacateCutoffTime ?? "14:00",
+    vacateNoticeNotes: body.vacateNoticeNotes ?? prev?.vacateNoticeNotes ?? "",
+    vacateNoticeLoggedBy: body.vacateNoticeLoggedBy ?? prev?.vacateNoticeLoggedBy ?? "",
+    vacateNoticeRef: body.vacateNoticeRef ?? prev?.vacateNoticeRef ?? "",
+    vacateAckMessage: body.vacateAckMessage ?? prev?.vacateAckMessage ?? "",
+    landlordNoticeAckBy: body.landlordNoticeAckBy ?? prev?.landlordNoticeAckBy ?? "",
       updatedAt: new Date(),
     })
     .where(eq(tenants.id, body.id))
