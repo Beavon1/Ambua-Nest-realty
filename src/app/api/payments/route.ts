@@ -3,16 +3,20 @@ import { payments, tenants, notifications } from "@/db/schema";
 import { eq, sql } from "drizzle-orm";
 import { NextRequest } from "next/server";
 import { withApi, jsonOk, jsonError, readJsonBody, roleOf, denyRoles } from "@/lib/api-utils";
+import { agencyIdOf } from "@/lib/tenant";
+import { and } from "drizzle-orm";
 
 export const dynamic = "force-dynamic";
 
-export const GET = withApi(async () => {
-  const rows = await db.select().from(payments).orderBy(sql`${payments.paymentDate} DESC`, sql`${payments.createdAt} DESC`);
+export const GET = withApi(async (req: NextRequest) => {
+  const agencyId = await agencyIdOf(req);
+  const rows = await db.select().from(payments).where(eq(payments.agencyId, agencyId)).orderBy(sql`${payments.paymentDate} DESC`, sql`${payments.createdAt} DESC`);
   return jsonOk(rows);
 });
 
 export const POST = withApi(async (req: NextRequest) => {
   const role = denyRoles(req, ["landlord", "tenant"], "recording payments");
+  const agencyId = await agencyIdOf(req);
   const body = await readJsonBody(req);
   if (!body.tenantId && !body.tenantName) return jsonError("Tenant required", 400);
   if (!body.amount || Number(body.amount) <= 0) return jsonError("Valid amount required", 400);
@@ -21,7 +25,7 @@ export const POST = withApi(async (req: NextRequest) => {
   // Duplicate txn code protection (case-insensitive)
   const txn = (body.txnCode || "").trim();
   if (txn) {
-    const dup = await db.select().from(payments).where(sql`LOWER(${payments.txnCode}) = LOWER(${txn})`);
+    const dup = await db.select().from(payments).where(sql`${payments.agencyId} = ${agencyId} AND LOWER(${payments.txnCode}) = LOWER(${txn})`);
     if (dup.length) {
       return jsonError(`Duplicate transaction code: ${txn} already used in receipt ${dup[0].receiptCode} for ${dup[0].tenantName}`, 409, { duplicateOf: dup[0] });
     }
@@ -30,7 +34,7 @@ export const POST = withApi(async (req: NextRequest) => {
   // Resolve tenant snapshot
   let tenantRow: any = null;
   if (body.tenantId && !String(body.tenantId).startsWith("temp-")) {
-    const found = await db.select().from(tenants).where(eq(tenants.id, body.tenantId));
+    const found = await db.select().from(tenants).where(and(eq(tenants.id, body.tenantId), eq(tenants.agencyId, agencyId)));
     if (found.length) tenantRow = found[0];
   }
 
@@ -44,6 +48,7 @@ export const POST = withApi(async (req: NextRequest) => {
   // Caretaker submissions ALWAYS enter the approval queue
   const status = role === "caretaker" || body.status === "Pending" ? "Pending" : "Approved";
   const [row] = await db.insert(payments).values({
+    agencyId,
     tenantId: tenantRow?.id || null,
     plotName: body.plotName || tenantRow?.plotName || "",
     houseNo: body.houseNo || tenantRow?.houseNo || "",
@@ -74,6 +79,7 @@ export const POST = withApi(async (req: NextRequest) => {
         title: `⏳ New caretaker entry: ${row.tenantName} • H${row.houseNo} • ${fmt(row.amount)}`,
         message: `${row.plotName} — ${row.tenantName} (House ${row.houseNo}) paid ${fmt(row.amount)}${row.txnCode ? ` • Code ${row.txnCode}` : ""}${row.payerPhone ? ` • from ${row.payerPhone}` : ""}${row.paidTime ? ` at ${row.paidTime}` : ""} for ${row.forMonth}. Awaiting your approval in the ✅ Approvals tab.`,
         recipientRole: "admin",
+        agencyId,
         plotName: row.plotName,
         houseNo: row.houseNo,
         tenantName: row.tenantName,
@@ -90,6 +96,7 @@ export const POST = withApi(async (req: NextRequest) => {
 
 export const PUT = withApi(async (req: NextRequest) => {
   denyRoles(req, ["caretaker", "landlord", "tenant"], "editing payments");
+  const agencyId = await agencyIdOf(req);
   const body = await readJsonBody(req);
   if (!body.id) return jsonError("id required", 400);
   if (!body.amount || Number(body.amount) <= 0) return jsonError("Valid amount required", 400);
@@ -97,7 +104,7 @@ export const PUT = withApi(async (req: NextRequest) => {
 
   const txn = (body.txnCode || "").trim();
   if (txn) {
-    const dup = await db.select().from(payments).where(sql`LOWER(${payments.txnCode}) = LOWER(${txn}) AND ${payments.id} != ${body.id}`);
+    const dup = await db.select().from(payments).where(sql`${payments.agencyId} = ${agencyId} AND LOWER(${payments.txnCode}) = LOWER(${txn}) AND ${payments.id} != ${body.id}`);
     if (dup.length) {
       return jsonError(`Duplicate transaction code: ${txn} already used in receipt ${dup[0].receiptCode} for ${dup[0].tenantName}`, 409);
     }
@@ -111,7 +118,7 @@ export const PUT = withApi(async (req: NextRequest) => {
 
   let tenantRow: any = null;
   if (body.tenantId && !String(body.tenantId).startsWith("temp-")) {
-    const found = await db.select().from(tenants).where(eq(tenants.id, body.tenantId));
+    const found = await db.select().from(tenants).where(and(eq(tenants.id, body.tenantId), eq(tenants.agencyId, agencyId)));
     if (found.length) tenantRow = found[0];
   }
 
@@ -136,17 +143,18 @@ export const PUT = withApi(async (req: NextRequest) => {
   if (typeof body.paidTime === "string") updateData.paidTime = body.paidTime.trim();
   if (typeof body.mpesaMessage === "string") updateData.mpesaMessage = body.mpesaMessage.trim().slice(0, 2000);
 
-  const [row] = await db.update(payments).set(updateData).where(eq(payments.id, body.id)).returning();
+  const [row] = await db.update(payments).set(updateData).where(and(eq(payments.id, body.id), eq(payments.agencyId, agencyId))).returning();
   if (!row) return jsonError("Payment not found", 404);
   return jsonOk(row);
 });
 
 export const DELETE = withApi(async (req: NextRequest) => {
   denyRoles(req, ["caretaker", "landlord", "tenant"], "deleting payments");
+  const agencyId = await agencyIdOf(req);
   const { searchParams } = new URL(req.url);
   const id = searchParams.get("id");
   if (!id) return jsonError("id required", 400);
   if (id.startsWith("temp-")) return jsonOk({ ok: true, skipped: "temp id" });
-  await db.delete(payments).where(eq(payments.id, id));
+  await db.delete(payments).where(and(eq(payments.id, id), eq(payments.agencyId, agencyId)));
   return jsonOk({ ok: true });
 });

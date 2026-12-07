@@ -3,6 +3,8 @@ import { tenants, vacantUnits, notifications } from "@/db/schema";
 import { eq, sql } from "drizzle-orm";
 import { NextRequest } from "next/server";
 import { withApi, jsonOk, jsonError, readJsonBody, roleOf, denyRoles } from "@/lib/api-utils";
+import { agencyIdOf } from "@/lib/tenant";
+import { and } from "drizzle-orm";
 
 export const dynamic = "force-dynamic";
 
@@ -32,7 +34,8 @@ export const POST = withApi(async (req: NextRequest) => {
   const role = denyRoles(req, action === "landlord-ack" ? [] : ["landlord"], "vacate requests");
   if (!body.id) return jsonError("id required", 400);
   if (String(body.id).startsWith("temp-")) return jsonError("Tenant not yet synced to cloud — sync first", 409);
-  const rows = await db.select().from(tenants).where(eq(tenants.id, body.id));
+  const agencyId = await agencyIdOf(req);
+  const rows = await db.select().from(tenants).where(and(eq(tenants.id, body.id), eq(tenants.agencyId, agencyId)));
   if (!rows.length) return jsonError("Tenant not found", 404);
   const t: any = rows[0];
   const note = String(body.note || body.notes || "").trim();
@@ -70,9 +73,9 @@ export const POST = withApi(async (req: NextRequest) => {
       updatedAt: new Date(),
     }).where(eq(tenants.id, t.id)).returning();
     try {
-      await db.insert(notifications).values({ type: "vacate_notice_logged", title: `🚪 Vacate Notice Logged — ${t.fullName} • H${t.houseNo}`, message: `${t.plotName} — ${t.fullName} gave notice via ${via}. Vacate & key handover due ${dueDate} by 2:00 PM (ref ${ref}).${notes ? ` Notes: ${notes}` : ""} Schedule the Move-Out condition photos before the deadline.`, recipientRole: "admin", plotName: t.plotName, houseNo: t.houseNo, tenantName: t.fullName, phone: t.phone, tenantId: t.id, status: "unread" });
-      await db.insert(notifications).values({ type: "vacate_notice_logged", title: `🚪 Move-Out due ${dueDate} by 2:00 PM — H${t.houseNo}`, message: `${t.plotName} — ${t.fullName} is vacating. Take Move-Out condition photos and inspect before 2:00 PM on ${dueDate}. Ref ${ref}.`, recipientRole: "caretaker", plotName: t.plotName, houseNo: t.houseNo, tenantName: t.fullName, phone: t.phone, tenantId: t.id, status: "unread" });
-      await db.insert(notifications).values({ type: "vacate_notice_logged", title: `🚪 Tenant vacating — H${t.houseNo} (${t.plotName})`, message: `${t.fullName} gave notice via ${via}. Due to vacate ${dueDate} by 2:00 PM. Deposit KSh ${Number(t.securityDeposit || 0).toLocaleString("en-KE")} refundable after inspection. Ref ${ref}.`, recipientRole: "landlord", plotName: t.plotName, houseNo: t.houseNo, tenantName: t.fullName, phone: t.phone, tenantId: t.id, status: "unread" });
+      await db.insert(notifications).values({ agencyId, type: "vacate_notice_logged", title: `🚪 Vacate Notice Logged — ${t.fullName} • H${t.houseNo}`, message: `${t.plotName} — ${t.fullName} gave notice via ${via}. Vacate & key handover due ${dueDate} by 2:00 PM (ref ${ref}).${notes ? ` Notes: ${notes}` : ""} Schedule the Move-Out condition photos before the deadline.`, recipientRole: "admin", plotName: t.plotName, houseNo: t.houseNo, tenantName: t.fullName, phone: t.phone, tenantId: t.id, status: "unread" });
+      await db.insert(notifications).values({ agencyId, type: "vacate_notice_logged", title: `🚪 Move-Out due ${dueDate} by 2:00 PM — H${t.houseNo}`, message: `${t.plotName} — ${t.fullName} is vacating. Take Move-Out condition photos and inspect before 2:00 PM on ${dueDate}. Ref ${ref}.`, recipientRole: "caretaker", plotName: t.plotName, houseNo: t.houseNo, tenantName: t.fullName, phone: t.phone, tenantId: t.id, status: "unread" });
+      await db.insert(notifications).values({ agencyId, type: "vacate_notice_logged", title: `🚪 Tenant vacating — H${t.houseNo} (${t.plotName})`, message: `${t.fullName} gave notice via ${via}. Due to vacate ${dueDate} by 2:00 PM. Deposit KSh ${Number(t.securityDeposit || 0).toLocaleString("en-KE")} refundable after inspection. Ref ${ref}.`, recipientRole: "landlord", plotName: t.plotName, houseNo: t.houseNo, tenantName: t.fullName, phone: t.phone, tenantId: t.id, status: "unread" });
     } catch {}
     return jsonOk(row, 201);
   }
@@ -119,9 +122,9 @@ export const POST = withApi(async (req: NextRequest) => {
     const [row] = await db.update(tenants).set(patch).where(eq(tenants.id, t.id)).returning();
     try {
       const due = row.vacateDueDate;
-      await db.insert(notifications).values({ type: "landlord_notice_ack", title: `✓ Landlord acknowledged vacate notice — ${t.fullName} • H${t.houseNo}`, message: `${ackBy} acknowledged receipt of the vacating notice for ${t.fullName} (House ${t.houseNo}, ${t.plotName})${generated ? " — no notice had been logged, so it was created automatically" : ""}. Vacate & key handover due ${due} by 2:00 PM (ref ${row.vacateNoticeRef}). ${generated ? "Send the official WhatsApp confirmation message to the tenant." : ""}`.trim(), recipientRole: "admin", plotName: t.plotName, houseNo: t.houseNo, tenantName: t.fullName, phone: t.phone, tenantId: t.id, status: "unread" });
-      await db.insert(notifications).values({ type: "landlord_notice_ack", title: `✓ Landlord received notice — H${t.houseNo}`, message: `${t.plotName} — schedule the Move-Out condition photos on ${due} before 2:00 PM and inspect on key handover.`, recipientRole: "caretaker", plotName: t.plotName, houseNo: t.houseNo, tenantName: t.fullName, phone: t.phone, tenantId: t.id, status: "unread" });
-      await db.insert(notifications).values({ type: "landlord_notice_ack", title: `✓ Notice acknowledged by ${ackBy}`, message: `House ${t.houseNo}, ${t.plotName} — ${t.fullName}. Vacate due ${due} by 2:00 PM.`, recipientRole: "landlord", plotName: t.plotName, houseNo: t.houseNo, tenantName: t.fullName, phone: t.phone, tenantId: t.id, status: "unread" });
+      await db.insert(notifications).values({ agencyId, type: "landlord_notice_ack", title: `✓ Landlord acknowledged vacate notice — ${t.fullName} • H${t.houseNo}`, message: `${ackBy} acknowledged receipt of the vacating notice for ${t.fullName} (House ${t.houseNo}, ${t.plotName})${generated ? " — no notice had been logged, so it was created automatically" : ""}. Vacate & key handover due ${due} by 2:00 PM (ref ${row.vacateNoticeRef}). ${generated ? "Send the official WhatsApp confirmation message to the tenant." : ""}`.trim(), recipientRole: "admin", plotName: t.plotName, houseNo: t.houseNo, tenantName: t.fullName, phone: t.phone, tenantId: t.id, status: "unread" });
+      await db.insert(notifications).values({ agencyId, type: "landlord_notice_ack", title: `✓ Landlord received notice — H${t.houseNo}`, message: `${t.plotName} — schedule the Move-Out condition photos on ${due} before 2:00 PM and inspect on key handover.`, recipientRole: "caretaker", plotName: t.plotName, houseNo: t.houseNo, tenantName: t.fullName, phone: t.phone, tenantId: t.id, status: "unread" });
+      await db.insert(notifications).values({ agencyId, type: "landlord_notice_ack", title: `✓ Notice acknowledged by ${ackBy}`, message: `House ${t.houseNo}, ${t.plotName} — ${t.fullName}. Vacate due ${due} by 2:00 PM.`, recipientRole: "landlord", plotName: t.plotName, houseNo: t.houseNo, tenantName: t.fullName, phone: t.phone, tenantId: t.id, status: "unread" });
     } catch {}
     return jsonOk({ ...row, noticeGenerated: generated }, 201);
   }
@@ -159,7 +162,7 @@ export const POST = withApi(async (req: NextRequest) => {
       updatedAt: new Date(),
     }).where(eq(tenants.id, t.id)).returning();
     try {
-      await db.insert(notifications).values({ type: "vacate_request", title: `🚪 Vacate request: ${t.fullName} • H${t.houseNo} (${t.plotName})`, message: `${role === "caretaker" ? "Caretaker" : "Admin"} requested vacate for ${t.fullName}, House ${t.houseNo}, ${t.plotName}${row.vacateRequestDate ? ` on ${row.vacateRequestDate}` : ""}.${note ? ` Notes: ${note}` : ""} Approve or reject in ✅ Approvals.`, recipientRole: "admin", plotName: t.plotName, houseNo: t.houseNo, tenantName: t.fullName, phone: t.phone, tenantId: t.id, status: "unread" });
+      await db.insert(notifications).values({ agencyId, type: "vacate_request", title: `🚪 Vacate request: ${t.fullName} • H${t.houseNo} (${t.plotName})`, message: `${role === "caretaker" ? "Caretaker" : "Admin"} requested vacate for ${t.fullName}, House ${t.houseNo}, ${t.plotName}${row.vacateRequestDate ? ` on ${row.vacateRequestDate}` : ""}.${note ? ` Notes: ${note}` : ""} Approve or reject in ✅ Approvals.`, recipientRole: "admin", plotName: t.plotName, houseNo: t.houseNo, tenantName: t.fullName, phone: t.phone, tenantId: t.id, status: "unread" });
     } catch {}
     return jsonOk(row);
   }

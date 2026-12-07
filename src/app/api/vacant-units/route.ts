@@ -3,20 +3,23 @@ import { vacantUnits, plots, UNIT_TYPES, METER_TYPES } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { NextRequest } from "next/server";
 import { withApi, jsonOk, jsonError, readJsonBody, denyRoles } from "@/lib/api-utils";
+import { agencyIdOf } from "@/lib/tenant";
+import { and } from "drizzle-orm";
 
 export const dynamic = "force-dynamic";
 
-export const GET = withApi(async () => {
-  const rows = await db.select().from(vacantUnits).orderBy(vacantUnits.plotName, vacantUnits.houseNo);
+export const GET = withApi(async (req: NextRequest) => {
+  const agencyId = await agencyIdOf(req);
+  const rows = await db.select().from(vacantUnits).where(eq(vacantUnits.agencyId, agencyId)).orderBy(vacantUnits.plotName, vacantUnits.houseNo);
   return jsonOk(rows);
 });
 
-async function ensurePlot(plotName: string) {
+async function ensurePlot(plotName: string, agencyId: string) {
   const name = (plotName || "").trim();
   if (!name) return null;
-  const existing = await db.select().from(plots).where(eq(plots.name, name));
+  const existing = await db.select().from(plots).where(and(eq(plots.name, name), eq(plots.agencyId, agencyId)));
   if (existing.length) return existing[0];
-  const [row] = await db.insert(plots).values({ name }).returning();
+  const [row] = await db.insert(plots).values({ name, agencyId }).returning();
   return row;
 }
 
@@ -39,29 +42,32 @@ function values(body: any) {
 
 export const POST = withApi(async (req: NextRequest) => {
   denyRoles(req, ["landlord", "tenant"], "changing vacant units");
+  const agencyId = await agencyIdOf(req);
   const body = await readJsonBody(req);
   if (!body.plotName || !body.houseNo) return jsonError("Plot and House/Unit Code required", 400);
-  await ensurePlot(body.plotName);
-  const [row] = await db.insert(vacantUnits).values(values(body)).returning();
+  await ensurePlot(body.plotName, agencyId);
+  const [row] = await db.insert(vacantUnits).values({ ...values(body), agencyId }).returning();
   return jsonOk(row, 201);
 });
 
 export const PUT = withApi(async (req: NextRequest) => {
   denyRoles(req, ["landlord", "tenant"], "changing vacant units");
+  const agencyId = await agencyIdOf(req);
   const body = await readJsonBody(req);
   if (!body.id) return jsonError("id required", 400);
   if (!body.plotName || !body.houseNo) return jsonError("Plot and House/Unit Code required", 400);
-  await ensurePlot(body.plotName);
-  const [row] = await db.update(vacantUnits).set({ ...values(body), updatedAt: new Date() }).where(eq(vacantUnits.id, body.id)).returning();
+  await ensurePlot(body.plotName, agencyId);
+  const [row] = await db.update(vacantUnits).set({ ...values(body), updatedAt: new Date() }).where(and(eq(vacantUnits.id, body.id), eq(vacantUnits.agencyId, agencyId))).returning();
   if (!row) return jsonError("Vacant unit not found", 404);
   return jsonOk(row);
 });
 
 export const DELETE = withApi(async (req: NextRequest) => {
   denyRoles(req, ["landlord", "tenant"], "changing vacant units");
+  const agencyId = await agencyIdOf(req);
   const { searchParams } = new URL(req.url);
   const id = searchParams.get("id");
   if (!id) return jsonError("id required", 400);
-  await db.delete(vacantUnits).where(eq(vacantUnits.id, id));
+  await db.delete(vacantUnits).where(and(eq(vacantUnits.id, id), eq(vacantUnits.agencyId, agencyId)));
   return jsonOk({ ok: true });
 });

@@ -3,6 +3,8 @@ import { payments, notifications } from "@/db/schema";
 import { eq } from "drizzle-orm";
 import { NextRequest } from "next/server";
 import { withApi, jsonOk, jsonError, readJsonBody, denyRoles } from "@/lib/api-utils";
+import { agencyIdOf } from "@/lib/tenant";
+import { and } from "drizzle-orm";
 
 export const dynamic = "force-dynamic";
 
@@ -20,6 +22,7 @@ const ACTION_TO_STATUS: Record<string, string> = {
 
 export const POST = withApi(async (req: NextRequest) => {
   denyRoles(req, ["caretaker", "landlord", "tenant"], "approving or rejecting payments");
+  const agencyId = await agencyIdOf(req);
   const body = await readJsonBody(req);
   if (!body.id) return jsonError("id required", 400);
   if (String(body.id).startsWith("temp-")) return jsonError("This entry has not synced to the cloud yet — sync first, then approve.", 409);
@@ -35,7 +38,7 @@ export const POST = withApi(async (req: NextRequest) => {
       approvedAt: status === "Approved" ? new Date() : null,
       reviewNote: note || (status === "Not Approved" ? "Not approved by Admin" : status === "Under Review" ? "Under review by Admin" : ""),
     })
-    .where(eq(payments.id, body.id))
+    .where(and(eq(payments.id, body.id), eq(payments.agencyId, agencyId)))
     .returning();
   if (!row) return jsonError("Payment not found", 404);
 
@@ -48,6 +51,7 @@ export const POST = withApi(async (req: NextRequest) => {
       title: `${emoji} ${status}: ${row.tenantName} • H${row.houseNo} • ${fmt(row.amount)}`,
       message: `${row.plotName} — ${row.tenantName} (House ${row.houseNo}) ${fmt(row.amount)}${row.txnCode ? ` • Code ${row.txnCode}` : ""} • Receipt ${row.receiptCode} is now ${status}.${note ? ` Note: ${note}` : ""}`,
       recipientRole: "caretaker",
+      agencyId,
       plotName: row.plotName,
       houseNo: row.houseNo,
       tenantName: row.tenantName,

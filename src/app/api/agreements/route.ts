@@ -4,6 +4,8 @@ import { desc, eq, sql } from "drizzle-orm";
 import { NextRequest } from "next/server";
 import { withApi, jsonOk, jsonError, readJsonBody, roleOf, denyRoles } from "@/lib/api-utils";
 import { deriveStatus } from "@/lib/agreement-text";
+import { agencyIdOf, settingsFor } from "@/lib/tenant";
+import { and } from "drizzle-orm";
 import { randomBytes } from "crypto";
 
 export const dynamic = "force-dynamic";
@@ -19,31 +21,34 @@ function slim(a: any) {
 
 /** GET /api/agreements?plot=&id=  — caretakers/landlords only see their plot scope (enforced by ?plot from the client view) */
 export const GET = withApi(async (req: NextRequest) => {
+  const agencyId = await agencyIdOf(req);
   const { searchParams } = new URL(req.url);
   const id = searchParams.get("id");
   const plot = searchParams.get("plot");
   if (id) {
-    const rows = await db.select().from(agreements).where(eq(agreements.id, id));
+    const rows = await db.select().from(agreements).where(and(eq(agreements.id, id), eq(agreements.agencyId, agencyId)));
     if (!rows.length) return jsonError("Agreement not found", 404);
     return jsonOk(rows[0]);
   }
   const rows = plot
-    ? await db.select().from(agreements).where(eq(agreements.plotName, plot)).orderBy(desc(agreements.createdAt))
-    : await db.select().from(agreements).orderBy(desc(agreements.createdAt));
+    ? await db.select().from(agreements).where(and(eq(agreements.plotName, plot), eq(agreements.agencyId, agencyId))).orderBy(desc(agreements.createdAt))
+    : await db.select().from(agreements).where(eq(agreements.agencyId, agencyId)).orderBy(desc(agreements.createdAt));
   return jsonOk(rows.map(slim));
 });
 
 /** POST /api/agreements — create (Admin or Caretaker for their plot). Pre-fills from tenant, plot & settings. */
 export const POST = withApi(async (req: NextRequest) => {
   const role = denyRoles(req, ["landlord", "tenant"], "creating agreements");
+  const agencyId = await agencyIdOf(req);
   const body = await readJsonBody(req);
   if (!body.tenantId) return jsonError("tenantId required", 400);
-  const t = (await db.select().from(tenants).where(eq(tenants.id, body.tenantId)))[0] as any;
+  const t = (await db.select().from(tenants).where(and(eq(tenants.id, body.tenantId), eq(tenants.agencyId, agencyId))))[0] as any;
   if (!t) return jsonError("Tenant not found", 404);
-  const pl = (await db.select().from(plots).where(eq(plots.name, t.plotName)))[0] as any;
-  const st = (await db.select().from(settings).where(eq(settings.id, 1)))[0] as any;
+  const pl = (await db.select().from(plots).where(and(eq(plots.name, t.plotName), eq(plots.agencyId, agencyId))))[0] as any;
+  const st = (await settingsFor(agencyId)) as any;
   const today = new Date().toISOString().slice(0, 10);
   const [row] = await db.insert(agreements).values({
+    agencyId,
     refNo: refNo(),
     status: "Awaiting Tenant",
     tenantId: t.id,
@@ -76,7 +81,7 @@ export const POST = withApi(async (req: NextRequest) => {
     createdBy: role,
   }).returning();
   if (role === "caretaker") {
-    try { await db.insert(notifications).values({ type: "agreement_created", title: `📝 Agreement ${row.refNo} drafted by caretaker`, message: `${row.plotName} — House ${row.houseNo} • ${row.tenantName}. Send for signing / verify details.`, recipientRole: "admin", plotName: row.plotName, houseNo: row.houseNo, tenantName: row.tenantName, phone: row.tenantPhone || "", tenantId: row.tenantId, status: "unread" }); } catch {}
+    try { await db.insert(notifications).values({ type: "agreement_created", title: `📝 Agreement ${row.refNo} drafted by caretaker`, message: `${row.plotName} — House ${row.houseNo} • ${row.tenantName}. Send for signing / verify details.`, recipientRole: "admin", agencyId, plotName: row.plotName, houseNo: row.houseNo, tenantName: row.tenantName, phone: row.tenantPhone || "", tenantId: row.tenantId, status: "unread" }); } catch {}
   }
   return jsonOk(row, 201);
 });
@@ -86,9 +91,10 @@ const EDITABLE = ["unitType", "building", "town", "agreementDate", "startDate", 
 /** PUT /api/agreements — edit party/terms (Admin; Caretaker may fix tenant ID/phone & caretaker name before tenant signs). Void: { id, action: "void" } Admin only. */
 export const PUT = withApi(async (req: NextRequest) => {
   const role = denyRoles(req, ["landlord", "tenant"], "editing agreements");
+  const agencyId = await agencyIdOf(req);
   const body = await readJsonBody(req);
   if (!body.id) return jsonError("id required", 400);
-  const cur = (await db.select().from(agreements).where(eq(agreements.id, body.id)))[0] as any;
+  const cur = (await db.select().from(agreements).where(and(eq(agreements.id, body.id), eq(agreements.agencyId, agencyId))))[0] as any;
   if (!cur) return jsonError("Agreement not found", 404);
   if (body.action === "void") {
     if (role !== "admin") return jsonError("Only Admin can void an agreement", 403);
@@ -112,12 +118,13 @@ export const PUT = withApi(async (req: NextRequest) => {
 /** DELETE /api/agreements?id= — Admin only, drafts/unsigned only */
 export const DELETE = withApi(async (req: NextRequest) => {
   denyRoles(req, ["caretaker", "landlord", "tenant"], "deleting agreements");
+  const agencyId = await agencyIdOf(req);
   const { searchParams } = new URL(req.url);
   const id = searchParams.get("id");
   if (!id) return jsonError("id required", 400);
-  const cur = (await db.select().from(agreements).where(eq(agreements.id, id)))[0] as any;
+  const cur = (await db.select().from(agreements).where(and(eq(agreements.id, id), eq(agreements.agencyId, agencyId))))[0] as any;
   if (!cur) return jsonOk({ ok: true });
   if (cur.tenantSignature || cur.landlordSignature) return jsonError("Signed agreements cannot be deleted — void it instead", 409);
-  await db.delete(agreements).where(eq(agreements.id, id));
+  await db.delete(agreements).where(and(eq(agreements.id, id), eq(agreements.agencyId, agencyId)));
   return jsonOk({ ok: true });
 });

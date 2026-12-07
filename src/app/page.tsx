@@ -102,6 +102,7 @@ type Payment = {
 };
 type Notification = { id: string; type: string; title: string; message: string; recipientRole: string; plotName: string; houseNo: string; tenantName: string; phone: string; amount: number; paymentId: string | null; tenantId: string | null; status: string; readAt: string | null; createdAt: string };
 type Settings = { agencyName: string; managerName: string; phone: string; location: string; messageTemplate?: string; reminderTemplate?: string; paybillBank?: string; paybillNumber?: string; paybillAccount?: string; paybillName?: string; landlordBank?: string; landlordPaybill?: string; landlordAccount?: string; landlordName?: string; managementFeePercent?: number; caretakerPin?: string; adminPin?: string; landlordPin?: string; logoData?: string; stampData?: string; smsWebhookKey?: string };
+type AgencyMeta = { id: string; slug: string; name: string; plan: string; planLabel: string; status: string; writable: boolean; daysLeft: number; periodEnd?: string | null; trialEndsAt?: string | null; unitLimit: number; units: number; isPrimary: boolean; monthlyFeeKes: number };
 
 const DEFAULT_TEMPLATE = `Hello {tenantName}, thank you for your rent payment! 🏠
 
@@ -341,6 +342,8 @@ export default function Home() {
   const [gwSending, setGwSending] = useState(false);
   const [notifUnread, setNotifUnread] = useState(0);
   const [showNotifs, setShowNotifs] = useState(false);
+  const [agencyMeta, setAgencyMeta] = useState<AgencyMeta | null>(null);
+  const [agenciesList, setAgenciesList] = useState<any[]>([]);
 
   // Role access (direct links) + startup PIN lock
   const [roleMode, setRoleMode] = useState<{ type: "admin" | "caretaker" | "landlord"; plot?: string }>({ type: "admin" });
@@ -564,6 +567,13 @@ export default function Home() {
         const mapped = { agencyName: s.agencyName, managerName: s.managerName, phone: s.phone, location: s.location, messageTemplate: s.messageTemplate || DEFAULT_TEMPLATE, reminderTemplate: s.reminderTemplate || DEFAULT_REMINDER, paybillBank: s.paybillBank || "HFCB", paybillNumber: s.paybillNumber || "100400", paybillAccount: s.paybillAccount || "Benom", paybillName: s.paybillName || "Benom Enterprises", landlordBank: s.landlordBank || "Equity Bank", landlordPaybill: s.landlordPaybill || "247247", landlordAccount: s.landlordAccount || "407352", landlordName: s.landlordName || "Benedict Nyatangi", managementFeePercent: s.managementFeePercent ?? 10, caretakerPin: s.caretakerPin || "1234", adminPin: s.adminPin || "1234", landlordPin: s.landlordPin || "1234", logoData: s.logoData || "", stampData: s.stampData || "", smsWebhookKey: s.smsWebhookKey || "" };
         setSettings(mapped);
         setSForm(mapped);
+        if (s.agency) {
+          setAgencyMeta(s.agency);
+          if (s.agency.isPrimary) {
+            const ar = await apiGet<any>("/api/agencies");
+            if (ar.ok && ar.data?.agencies) setAgenciesList(ar.data.agencies);
+          }
+        }
       }
       if (vr.ok && Array.isArray(vr.data)) setVacantUnits(vr.data);
       const firstErr = [pr, tr, payr, sr].find(r => !r.ok && !r.networkError);
@@ -2069,7 +2079,16 @@ The deadline will default to the 5th of next month, latest by 2:00 PM, and Admin
                   <option value="landlord" className="text-slate-900">👑 Landlord View</option>
                   {uniquePlots.map(pn => <option key={pn} value={`caretaker:${pn}`} className="text-slate-900">🧑‍🔧 Caretaker: {pn}</option>)}
                 </select>
-                <button onClick={() => setActiveTab("backup")} className="bg-white/10 hover:bg-white/20 text-white font-semibold text-sm px-4 py-2.5 rounded-xl border border-white/20">✏️ Edit Agency Info</button>
+                {agencyMeta && (
+                <select value={agencyMeta.slug} onChange={async e => { const slug = e.target.value; if (slug === "__platform") { window.location.href = "/platform"; return; } if (slug === "__register") { window.location.href = "/register"; return; } if (slug === "__login") { window.location.href = "/login"; return; } const r = await apiPost<any>("/api/agencies/switch", { slug }); if (r.ok) window.location.reload(); else showToast(`❌ ${r.data?.error || r.error}`); }} className="bg-white/10 text-white font-semibold text-sm px-3 py-2.5 rounded-xl border border-white/20 outline-none max-w-[220px]" title="Workspace">
+                  <option value={agencyMeta.slug} className="text-slate-900">🏢 {agencyMeta.name} · {agencyMeta.planLabel}</option>
+                  {agenciesList.filter(a => a.slug !== agencyMeta.slug).map(a => <option key={a.id} value={a.slug} className="text-slate-900">↔ {a.name} ({a.units}{a.unitLimit ? `/${a.unitLimit}` : ""})</option>)}
+                  {agencyMeta.isPrimary && <option value="__platform" className="text-slate-900">👑 Platform Owner — billing & agencies</option>}
+                  <option value="__register" className="text-slate-900">＋ Register new agency</option>
+                  <option value="__login" className="text-slate-900">🔑 Agency sign in</option>
+                </select>
+              )}
+              <button onClick={() => setActiveTab("backup")} className="bg-white/10 hover:bg-white/20 text-white font-semibold text-sm px-4 py-2.5 rounded-xl border border-white/20">✏️ Edit Agency Info</button>
                 <button onClick={fetchAll} className="bg-white/10 hover:bg-white/20 text-white font-semibold text-sm px-4 py-2.5 rounded-xl border border-white/20">↻ Refresh</button>
               </div>
             )}
@@ -2236,6 +2255,33 @@ The deadline will default to the 5th of next month, latest by 2:00 PM, and Admin
             </div>
           ))}
         </div>
+        )}
+
+        {/* Subscription status — per agency plan, usage and renewal */}
+        {agencyMeta && (
+          agencyMeta.writable ? (
+            <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px]">
+              <span className={`font-extrabold px-2.5 py-1 rounded-full border ${agencyMeta.status === "active" ? "bg-emerald-50 text-emerald-800 border-emerald-200" : agencyMeta.status === "trial" ? "bg-sky-50 text-sky-800 border-sky-200" : "bg-amber-50 text-amber-800 border-amber-300"}`}>
+                {agencyMeta.isPrimary ? "👑 Platform Owner workspace" : `${agencyMeta.planLabel} plan • ${agencyMeta.status.toUpperCase()}`} • {agencyMeta.daysLeft > 0 ? `${agencyMeta.daysLeft} days left` : "—"}
+              </span>
+              <span className={`font-bold px-2.5 py-1 rounded-full border ${agencyMeta.unitLimit && agencyMeta.units >= agencyMeta.unitLimit ? "bg-red-50 text-red-700 border-red-300" : "bg-slate-50 text-slate-700 border-slate-200"}`}>
+                {agencyMeta.units}{agencyMeta.unitLimit ? ` / ${agencyMeta.unitLimit}` : " / ∞"} units used
+              </span>
+              {agencyMeta.unitLimit > 0 && agencyMeta.units >= agencyMeta.unitLimit && <span className="font-extrabold text-red-700">Unit limit reached — upgrade to add more tenants.</span>}
+              {agencyMeta.isPrimary && <a href="/platform" className="font-extrabold bg-[#0F3D2E] text-white px-2.5 py-1 rounded-full">👑 Platform billing</a>}
+              {!agencyMeta.isPrimary && <a href="/login" className="font-bold bg-white border border-slate-200 px-2.5 py-1 rounded-full">Workspace / billing</a>}
+            </div>
+          ) : (
+            <div className="mt-3 bg-red-50 border-2 border-red-400 rounded-2xl p-4">
+              <div className="font-extrabold text-red-800">🔒 Subscription {agencyMeta.status === "suspended" ? "suspended" : "expired"} — changes are locked</div>
+              <p className="text-xs text-red-700 mt-1">Renew to unlock adding tenants, payments, agreements and all write actions. Your data is safe and remains viewable. {agencyMeta.isPrimary ? "Use the Platform Owner billing screen." : "Contact Ambua Nest Realty to renew."}</p>
+              <div className="flex flex-wrap gap-2 mt-2 text-[11px]">
+                <span className="font-bold bg-white border border-red-200 rounded-lg px-2 py-1">Monthly fee: KSh {agencyMeta.monthlyFeeKes.toLocaleString("en-KE")}</span>
+                <span className="font-bold bg-white border border-red-200 rounded-lg px-2 py-1">Paybill 247247 • Account AMBUA-NEST</span>
+                {agencyMeta.isPrimary ? <a href="/platform" className="font-extrabold bg-[#0F3D2E] text-white px-3 py-1 rounded-lg">Open billing →</a> : <a href="/login" className="font-extrabold bg-[#0F3D2E] text-white px-3 py-1 rounded-lg">Workspace & billing →</a>}
+              </div>
+            </div>
+          )
         )}
 
         {loading && <div className="text-center py-8 text-slate-500 text-sm">Loading data...</div>}
@@ -4055,6 +4101,24 @@ HFCB: Paybill 100400 — Ksh 16,000.00 received from MARTIN KARIUKI. Ref: SGH4K2
                     </>
                   )}
                 </div>
+              </div>
+
+              <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+                <h3 className="font-extrabold text-slate-900">🏢 Workspace, Plan & Limits</h3>
+                {agencyMeta ? (
+                  <div className="mt-3 space-y-2 text-sm">
+                    <div className="flex justify-between bg-slate-50 p-3 rounded-xl"><span>Workspace</span><b>{agencyMeta.name}</b></div>
+                    <div className="flex justify-between bg-slate-50 p-3 rounded-xl"><span>Plan</span><b>{agencyMeta.planLabel} • KSh {agencyMeta.monthlyFeeKes.toLocaleString("en-KE")}/mo</b></div>
+                    <div className="flex justify-between bg-slate-50 p-3 rounded-xl"><span>Status</span><b className={agencyMeta.writable ? "text-emerald-700" : "text-red-600"}>{agencyMeta.status.toUpperCase()} • {agencyMeta.daysLeft} days left</b></div>
+                    <div className="flex justify-between bg-slate-50 p-3 rounded-xl"><span>Units used</span><b>{agencyMeta.units}{agencyMeta.unitLimit ? ` / ${agencyMeta.unitLimit}` : " / ∞"}</b></div>
+                    <div className="flex justify-between bg-slate-50 p-3 rounded-xl"><span>{agencyMeta.status === "trial" ? "Trial ends" : "Renews on"}</span><b>{new Date((agencyMeta.status === "trial" ? agencyMeta.trialEndsAt : agencyMeta.periodEnd) || Date.now()).toLocaleDateString("en-KE", { day: "numeric", month: "short", year: "numeric" })}</b></div>
+                    <div className="text-[11px] text-slate-500 bg-amber-50 p-3 rounded-xl">Branding below (agency name, logo, stamp, Paybill) applies to <b>this workspace only</b>. Plans: Starter ≤30 units · Growth ≤100 · Pro unlimited.</div>
+                    <div className="flex flex-wrap gap-2">
+                      {agencyMeta.isPrimary ? <a href="/platform" className="text-xs font-extrabold bg-[#0F3D2E] text-white px-3 py-2 rounded-lg">👑 Platform billing</a> : <a href="/login" className="text-xs font-extrabold bg-[#0F3D2E] text-white px-3 py-2 rounded-lg">Switch / renew workspace</a>}
+                      <a href="/register" className="text-xs font-bold bg-white border border-slate-200 px-3 py-2 rounded-lg">＋ Register another agency</a>
+                    </div>
+                  </div>
+                ) : <p className="text-xs text-slate-500 mt-1">Loading workspace…</p>}
               </div>
 
               <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">

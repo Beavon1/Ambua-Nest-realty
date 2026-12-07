@@ -1,11 +1,15 @@
 import { db } from "@/db";
 import { plots, tenants, payments } from "@/db/schema";
 import { NextResponse } from "next/server";
+import { NextRequest } from "next/server";
+import { agencyIdOf } from "@/lib/tenant";
+import { eq } from "drizzle-orm";
 import { withApi } from "@/lib/api-utils";
 
 export const dynamic = "force-dynamic";
 
-export const POST = withApi(async () => {
+export const POST = withApi(async (req: NextRequest) => {
+  const agencyId = await agencyIdOf(req);
   const now = new Date();
   const yyyy = now.getFullYear();
   const mm = String(now.getMonth() + 1).padStart(2, "0");
@@ -24,7 +28,7 @@ export const POST = withApi(async () => {
   const { eq } = await import("drizzle-orm");
   const plotMap: Record<string, string> = {};
   for (const p of demoPlots) {
-    const [row] = await db.insert(plots).values(p).onConflictDoNothing().returning();
+    const [row] = await db.insert(plots).values({ ...p, agencyId }).onConflictDoNothing().returning();
     if (row) plotMap[p.name] = row.id;
     else {
       const found = await db.select().from(plots).where(eq(plots.name, p.name));
@@ -47,7 +51,7 @@ export const POST = withApi(async () => {
 
   const tenantIds: Record<string, string> = {};
   for (const t of demoTenants) {
-    const [row] = await db.insert(tenants).values({ ...t, plotId: plotMap[t.plotName] || null }).returning();
+    const [row] = await db.insert(tenants).values({ ...t, agencyId, plotId: plotMap[t.plotName] || null }).returning();
     tenantIds[`${t.plotName}-${t.houseNo}`] = row.id;
   }
 
@@ -67,6 +71,7 @@ export const POST = withApi(async () => {
     if (!tenant) continue;
     const receipt = `ANR-${yyyy}-${String(1000 + count + 1)}`;
     await db.insert(payments).values({
+      agencyId,
       tenantId: tenantIds[p.key] || null,
       plotName: tenant.plotName,
       houseNo: tenant.houseNo,

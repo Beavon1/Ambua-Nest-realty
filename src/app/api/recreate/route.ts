@@ -1,15 +1,19 @@
 import { db } from "@/db";
 import { plots, tenants, payments } from "@/db/schema";
 import { NextResponse } from "next/server";
+import { NextRequest } from "next/server";
+import { agencyIdOf } from "@/lib/tenant";
+import { eq } from "drizzle-orm";
 import { withApi } from "@/lib/api-utils";
 
 export const dynamic = "force-dynamic";
 
-export const POST = withApi(async () => {
+export const POST = withApi(async (req: NextRequest) => {
+  const agencyId = await agencyIdOf(req);
   // Wipe everything
-  await db.delete(payments);
-  await db.delete(tenants);
-  await db.delete(plots);
+  await db.delete(payments).where(eq(payments.agencyId, agencyId));
+  await db.delete(tenants).where(eq(tenants.agencyId, agencyId));
+  await db.delete(plots).where(eq(plots.agencyId, agencyId));
 
   const plotDefs = [
     { name: "Benom Kokwas", location: "Eldoret", count: 11, rentBase: 20000 },
@@ -34,7 +38,7 @@ export const POST = withApi(async () => {
   const createdTenants: any[] = [];
 
   for (const pd of plotDefs) {
-    const [plot] = await db.insert(plots).values({ name: pd.name, location: pd.location }).returning();
+    const [plot] = await db.insert(plots).values({ name: pd.name, location: pd.location, agencyId }).returning();
     createdPlots.push(plot);
 
     for (let i = 1; i <= pd.count; i++) {
@@ -53,6 +57,7 @@ export const POST = withApi(async () => {
       const day = String(((i * 3) % 27) + 1).padStart(2, "0");
 
       const [tenant] = await db.insert(tenants).values({
+        agencyId,
         plotId: plot.id,
         plotName: pd.name,
         houseNo: String(i),

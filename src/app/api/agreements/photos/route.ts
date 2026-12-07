@@ -4,6 +4,7 @@ import { and, asc, eq, or } from "drizzle-orm";
 import { NextRequest } from "next/server";
 import { createHash } from "crypto";
 import { withApi, jsonOk, jsonError, readJsonBody, roleOf, denyRoles } from "@/lib/api-utils";
+import { agencyIdOf } from "@/lib/tenant";
 
 export const dynamic = "force-dynamic";
 
@@ -11,7 +12,7 @@ const STAGES = ["move_in", "move_out"] as const;
 const stageKey = (stage: string) => (stage === "move_out" ? "moveOut" : "moveIn") as "moveIn" | "moveOut";
 const isApproved = (a: any, stage: string) => !!a[`${stageKey(stage)}ApprovedAt`];
 
-async function loadAgreement(req: NextRequest, body?: any) {
+async function loadAgreement(req: NextRequest, body?: any, agencyId?: string) {
   const url = new URL(req.url);
   const token = String((body && body.token) || url.searchParams.get("token") || "");
   const id = String((body && (body.agreementId || body.id)) || url.searchParams.get("agreementId") || "");
@@ -19,13 +20,14 @@ async function loadAgreement(req: NextRequest, body?: any) {
     const rows = await db.select().from(agreements).where(or(eq(agreements.tenantToken, token), eq(agreements.landlordToken, token)));
     return { a: rows[0] as any, viaToken: rows.length ? (rows[0].tenantToken === token ? "tenant" : "landlord") : null };
   }
-  if (id) { const rows = await db.select().from(agreements).where(eq(agreements.id, id)); return { a: rows[0] as any, viaToken: null as null | "tenant" | "landlord" }; }
+  if (id) { const rows = await db.select().from(agreements).where(agencyId ? and(eq(agreements.id, id), eq(agreements.agencyId, agencyId)) : eq(agreements.id, id)); return { a: rows[0] as any, viaToken: null as null | "tenant" | "landlord" }; }
   return { a: null, viaToken: null };
 }
 
 /** GET /api/agreements/photos?agreementId=… | ?token=…  → { photos, approvals } */
 export const GET = withApi(async (req: NextRequest) => {
-  const { a } = await loadAgreement(req);
+  const agencyId = await agencyIdOf(req);
+  const { a } = await loadAgreement(req, undefined, agencyId);
   if (!a) return jsonError("Agreement not found", 404);
   const photos = await db.select().from(agreementPhotos).where(eq(agreementPhotos.agreementId, a.id)).orderBy(asc(agreementPhotos.uploadedAt));
   return jsonOk({ photos, approvals: approvalSummary(a) });
@@ -44,8 +46,9 @@ function approvalSummary(a: any) {
  */
 export const POST = withApi(async (req: NextRequest) => {
   const role = denyRoles(req, ["landlord", "tenant"], "uploading condition photos");
+  const agencyId = await agencyIdOf(req);
   const body = await readJsonBody(req);
-  const { a } = await loadAgreement(req, body);
+  const { a } = await loadAgreement(req, body, agencyId);
   if (!a) return jsonError("Agreement not found", 404);
   if (a.status === "Voided") return jsonError("Agreement is voided", 410);
   const stage = String(body.stage || "move_in");
@@ -63,13 +66,13 @@ export const POST = withApi(async (req: NextRequest) => {
   let originalFileDate: Date | null = null;
   if (body.originalFileDate) { const d = new Date(body.originalFileDate); if (!isNaN(d.getTime())) originalFileDate = d; }
   const [row] = await db.insert(agreementPhotos).values({
-    agreementId: a.id, stage, imageData: data, sha256, bytes: buf.length, mimeType: m[1],
+    agencyId, agreementId: a.id, stage, imageData: data, sha256, bytes: buf.length, mimeType: m[1],
     caption: String(body.caption || "").slice(0, 200), plotName: a.plotName, houseNo: a.houseNo,
     uploaderRole: role === "caretaker" ? "caretaker" : "admin", uploaderName: String(body.uploaderName || "").slice(0, 80),
     originalFileDate, originalFileName: String(body.originalFileName || "").slice(0, 120), deviceStampText: String(body.deviceStampText || "").slice(0, 200),
   }).returning();
   if (role === "caretaker") {
-    try { await db.insert(notifications).values({ type: "photo_uploaded", title: `📷 ${stage === "move_in" ? "Move-In" : "Move-Out"} photo added — ${a.refNo}`, message: `Caretaker uploaded a condition photo for House ${a.houseNo}, ${a.plotName}. SHA-256 ${sha256.slice(0, 12)}…`, recipientRole: "admin", plotName: a.plotName, houseNo: a.houseNo, tenantName: a.tenantName, phone: a.tenantPhone || "", tenantId: a.tenantId, status: "unread" }); } catch {}
+    try { await db.insert(notifications).values({ type: "photo_uploaded", title: `📷 ${stage === "move_in" ? "Move-In" : "Move-Out"} photo added — ${a.refNo}`, message: `Caretaker uploaded a condition photo for House ${a.houseNo}, ${a.plotName}. SHA-256 ${sha256.slice(0, 12)}…`, recipientRole: "admin", agencyId, plotName: a.plotName, houseNo: a.houseNo, tenantName: a.tenantName, phone: a.tenantPhone || "", tenantId: a.tenantId, status: "unread" }); } catch {}
   }
   return jsonOk(row, 201);
 });
@@ -80,9 +83,10 @@ export const PUT = withApi(async () => jsonError("Condition photos are immutable
 /** DELETE /api/agreements/photos?id=… — Admin only, and ONLY while the stage is not yet approved by the tenant. */
 export const DELETE = withApi(async (req: NextRequest) => {
   denyRoles(req, ["caretaker", "landlord", "tenant"], "removing condition photos");
+  const agencyId = await agencyIdOf(req);
   const id = new URL(req.url).searchParams.get("id") || "";
   if (!id) return jsonError("id required", 400);
-  const ph = (await db.select().from(agreementPhotos).where(eq(agreementPhotos.id, id)))[0] as any;
+  const ph = (await db.select().from(agreementPhotos).where(and(eq(agreementPhotos.id, id), eq(agreementPhotos.agencyId, agencyId))))[0] as any;
   if (!ph) return jsonOk({ ok: true });
   const a = (await db.select().from(agreements).where(eq(agreements.id, ph.agreementId)))[0] as any;
   if (ph.locked || (a && isApproved(a, ph.stage))) return jsonError("🔒 Approved by Tenant & Locked — this photo cannot be deleted or replaced by any role, including Admin/Agent.", 423);

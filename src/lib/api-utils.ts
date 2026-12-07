@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ensureSchema } from "@/db/migrate";
+import { resolveAgency, subscriptionOf, type AgencyRow } from "@/lib/tenant";
 
 /**
  * Server-side helpers that guarantee every API response is valid JSON.
@@ -99,10 +100,59 @@ type Handler = (req: NextRequest, ctx?: any) => Promise<Response> | Response;
  * before the first query, and if a query still fails with "undefined column /
  * table", forces a re-run and retries the handler ONE time.
  */
+/** Agencies whose writes are blocked while the subscription has lapsed. */
+export function withAgency(handler: (req: NextRequest, ctx: any, agency: AgencyRow) => Promise<Response> | Response): Handler {
+  return async (req, ctx) => {
+    try { await ensureSchema(); } catch {}
+    let agency: AgencyRow;
+    try {
+      agency = await resolveAgency(req);
+    } catch (err) {
+      const { message, status } = describeDbError(err);
+      return jsonError(message, status);
+    }
+    const sub = subscriptionOf(agency);
+    const isWrite = !["GET", "HEAD", "OPTIONS"].includes(req.method);
+    if (isWrite && !sub.writable) {
+      return jsonError(`Subscription ${sub.status} for ${agency.name}. Renew your plan from the Platform Owner dashboard to continue.`, 402, { subscription: sub, agency: { id: agency.id, name: agency.name, plan: agency.plan } });
+    }
+    return withApi((r, c) => handler(r, c, agency))(req, ctx);
+  };
+}
+
+/**
+ * Endpoints that must keep working even when a workspace subscription has lapsed
+ * (public signing links, inbound webhooks, health/migrate, platform billing, auth & registration).
+ */
+const PUBLIC_PATHS = [
+  "/api/health", "/api/migrate", "/api/agencies", "/api/agencies/auth", "/api/agencies/switch",
+  "/api/platform", "/api/payments/sms-webhook", "/api/whatsapp", "/api/whatsapp/webhook",
+  "/api/agreements/sign", "/api/agreements/public", "/api/agreements/photos", "/api/agreements/photos/approve",
+];
+const isPublicPath = (pathname: string) => PUBLIC_PATHS.some(p => pathname === p || pathname.startsWith(p + "/"))
+  || /^\/api\/agreements\/[^/]+\/pdf$/.test(pathname);
+
 export function withApi(handler: Handler): Handler {
   return async (req, ctx) => {
     // Non-fatal: if the guard itself fails (e.g. DB down) the handler's own error is reported below.
     try { await ensureSchema(); } catch { /* ignore */ }
+
+    // ---- Subscription gate: block WRITES for lapsed workspaces (reads always allowed) ----
+    const pathname = new URL(req.url).pathname;
+    const isWrite = !["GET", "HEAD", "OPTIONS"].includes(req.method);
+    if (isWrite && !isPublicPath(pathname)) {
+      try {
+        const agency = await resolveAgency(req);
+        const sub = subscriptionOf(agency);
+        if (!sub.writable) {
+          return jsonError(
+            `Subscription ${sub.status} for ${agency.name}. Your data is safe — renew the plan to unlock adding tenants, payments, agreements and other changes.`,
+            402,
+            { subscription: sub, agency: { id: agency.id, name: agency.name, plan: agency.plan } },
+          );
+        }
+      } catch { /* if resolution fails, let the handler report the real error */ }
+    }
 
     // Body may only be read once — buffer it so a retry can re-read it.
     let bufferedReq = req;

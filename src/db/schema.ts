@@ -1,8 +1,33 @@
 import { pgTable, uuid, text, integer, timestamp, boolean } from "drizzle-orm/pg-core";
 
-export const plots = pgTable("plots", {
+/**
+ * Agencies (tenants of the SaaS). Every data row is scoped by agency_id.
+ * isPrimary = the original Ambua Nest Realty workspace (password-free access preserved).
+ */
+export const agencies = pgTable("agencies", {
   id: uuid("id").defaultRandom().primaryKey(),
-  name: text("name").notNull().unique(),
+  slug: text("slug").notNull().unique(),
+  name: text("name").notNull(),
+  ownerName: text("owner_name").default(""),
+  email: text("email").default(""),
+  phone: text("phone").default(""),
+  passwordHash: text("password_hash").default(""),
+  plan: text("plan").notNull().default("starter"),   // starter | growth | pro
+  status: text("status").notNull().default("trial"),  // trial | active | grace | expired | suspended
+  trialEndsAt: timestamp("trial_ends_at", { withTimezone: true }),
+  currentPeriodEnd: timestamp("current_period_end", { withTimezone: true }),
+  graceDays: integer("grace_days").notNull().default(7),
+  monthlyFeeKes: integer("monthly_fee_kes").notNull().default(1500),
+  isPrimary: boolean("is_primary").notNull().default(false),
+  notes: text("notes").default(""),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const plots = pgTable("plots", {
+  agencyId: uuid("agency_id").references(() => agencies.id, { onDelete: "cascade" }),
+  id: uuid("id").defaultRandom().primaryKey(),
+  name: text("name").notNull(),
   location: text("location").default("Eldoret"),
   landlordBank: text("landlord_bank").default("Equity Bank"),
   landlordPaybill: text("landlord_paybill").default("247247"),
@@ -25,6 +50,7 @@ export const UNIT_TYPES = ["One Bedroom", "Bed Sitter", "Single Room", "Shop"] a
 export const METER_TYPES = ["Prepaid", "Postpaid"] as const;
 
 export const tenants = pgTable("tenants", {
+  agencyId: uuid("agency_id").references(() => agencies.id, { onDelete: "cascade" }),
   id: uuid("id").defaultRandom().primaryKey(),
   plotId: uuid("plot_id").references(() => plots.id, { onDelete: "set null" }),
   plotName: text("plot_name").notNull(),
@@ -80,6 +106,7 @@ export const tenants = pgTable("tenants", {
 });
 
 export const vacantUnits = pgTable("vacant_units", {
+  agencyId: uuid("agency_id").references(() => agencies.id, { onDelete: "cascade" }),
   id: uuid("id").defaultRandom().primaryKey(),
   plotName: text("plot_name").notNull(),
   houseNo: text("house_no").notNull(),
@@ -98,6 +125,7 @@ export const vacantUnits = pgTable("vacant_units", {
 });
 
 export const payments = pgTable("payments", {
+  agencyId: uuid("agency_id").references(() => agencies.id, { onDelete: "cascade" }),
   id: uuid("id").defaultRandom().primaryKey(),
   tenantId: uuid("tenant_id").references(() => tenants.id, { onDelete: "set null" }),
   plotName: text("plot_name").notNull().default(""),
@@ -133,6 +161,7 @@ export const payments = pgTable("payments", {
  * status: "unread" | "read"
  */
 export const notifications = pgTable("notifications", {
+  agencyId: uuid("agency_id").references(() => agencies.id, { onDelete: "cascade" }),
   id: uuid("id").defaultRandom().primaryKey(),
   type: text("type").notNull().default("info"), // payment_pending | payment_under_review | payment_approved | payment_not_approved | notice_given | move_out | info
   title: text("title").notNull().default(""),
@@ -156,6 +185,7 @@ export const notifications = pgTable("notifications", {
  * signMode per party: "online" (signature pad via link / in-app) | "offline" (printed, pen-signed, scan uploaded)
  */
 export const agreements = pgTable("agreements", {
+  agencyId: uuid("agency_id").references(() => agencies.id, { onDelete: "cascade" }),
   id: uuid("id").defaultRandom().primaryKey(),
   refNo: text("ref_no").notNull().unique(),
   status: text("status").notNull().default("Draft"),
@@ -234,6 +264,7 @@ export const agreements = pgTable("agreements", {
  * sha256 is computed server-side from the image bytes at upload and never changes.
  */
 export const agreementPhotos = pgTable("agreement_photos", {
+  agencyId: uuid("agency_id").references(() => agencies.id, { onDelete: "cascade" }),
   id: uuid("id").defaultRandom().primaryKey(),
   agreementId: uuid("agreement_id").references(() => agreements.id, { onDelete: "cascade" }).notNull(),
   stage: text("stage").notNull().default("move_in"), // move_in | move_out
@@ -255,7 +286,8 @@ export const agreementPhotos = pgTable("agreement_photos", {
 });
 
 export const settings = pgTable("settings", {
-  id: integer("id").primaryKey().default(1),
+  id: integer("id").primaryKey(),
+  agencyId: uuid("agency_id").references(() => agencies.id, { onDelete: "cascade" }).unique(),
   agencyName: text("agency_name").notNull().default("Ambua Nest Realty Property Management"),
   managerName: text("manager_name").notNull().default("Beavon Atambo"),
   phone: text("phone").notNull().default("0722712935"),
@@ -280,6 +312,7 @@ export const settings = pgTable("settings", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
+export type Agency = typeof agencies.$inferSelect;
 export type Plot = typeof plots.$inferSelect;
 export type Tenant = typeof tenants.$inferSelect;
 export type VacantUnit = typeof vacantUnits.$inferSelect;

@@ -3,22 +3,27 @@ import { plots } from "@/db/schema";
 import { eq, sql } from "drizzle-orm";
 import { NextRequest } from "next/server";
 import { withApi, jsonOk, jsonError, readJsonBody, denyRoles } from "@/lib/api-utils";
+import { agencyIdOf } from "@/lib/tenant";
+import { and } from "drizzle-orm";
 
 export const dynamic = "force-dynamic";
 
-export const GET = withApi(async () => {
-  const rows = await db.select().from(plots).orderBy(plots.name);
+export const GET = withApi(async (req: NextRequest) => {
+  const agencyId = await agencyIdOf(req);
+  const rows = await db.select().from(plots).where(eq(plots.agencyId, agencyId)).orderBy(plots.name);
   return jsonOk(rows);
 });
 
 export const POST = withApi(async (req: NextRequest) => {
   denyRoles(req, ["caretaker", "landlord", "tenant"], "adding plots");
+  const agencyId = await agencyIdOf(req);
   const body = await readJsonBody(req);
   const name = (body.name || "").trim();
   if (!name) return jsonError("Plot name required", 400);
-  const existing = await db.select().from(plots).where(eq(plots.name, name));
+  const existing = await db.select().from(plots).where(and(eq(plots.name, name), eq(plots.agencyId, agencyId)));
   if (existing.length) return jsonOk(existing[0]);
   const [row] = await db.insert(plots).values({
+    agencyId,
     name,
     location: body.location || "Eldoret",
     landlordBank: body.landlordBank || "Equity Bank",
@@ -39,11 +44,12 @@ export const POST = withApi(async (req: NextRequest) => {
 
 export const DELETE = withApi(async (req: NextRequest) => {
   denyRoles(req, ["caretaker", "landlord", "tenant"], "deleting plots");
+  const agencyId = await agencyIdOf(req);
   const { searchParams } = new URL(req.url);
   const id = searchParams.get("id");
   const name = searchParams.get("name");
-  if (id) await db.delete(plots).where(eq(plots.id, id));
-  else if (name) await db.delete(plots).where(eq(plots.name, name));
+  if (id) await db.delete(plots).where(and(eq(plots.id, id), eq(plots.agencyId, agencyId)));
+  else if (name) await db.delete(plots).where(and(eq(plots.name, name), eq(plots.agencyId, agencyId)));
   else return jsonError("id or name required", 400);
   return jsonOk({ ok: true });
 });
@@ -54,9 +60,10 @@ export const PUT = withApi(async (req: NextRequest) => {
   if (!body.id) return jsonError("id required", 400);
   if (!body.name?.trim()) return jsonError("Plot name required", 400);
   const name = body.name.trim();
-  const dup = await db.select().from(plots).where(sql`${plots.name} = ${name} AND ${plots.id} != ${body.id}`);
+  const agencyId = await agencyIdOf(req);
+  const dup = await db.select().from(plots).where(sql`${plots.name} = ${name} AND ${plots.id} != ${body.id} AND ${plots.agencyId} = ${agencyId}`);
   if (dup.length) return jsonError(`Plot "${name}" already exists`, 409);
-  const old = await db.select().from(plots).where(eq(plots.id, body.id));
+  const old = await db.select().from(plots).where(and(eq(plots.id, body.id), eq(plots.agencyId, agencyId)));
   if (!old.length) return jsonError("Plot not found", 404);
   const oldName = old[0].name;
   const [row] = await db.update(plots).set({
@@ -76,9 +83,9 @@ export const PUT = withApi(async (req: NextRequest) => {
     caretakerRoomNotes: body.caretakerRoomNotes ?? (old[0] as any).caretakerRoomNotes ?? "",
   }).where(eq(plots.id, body.id)).returning();
   if (oldName && oldName !== name) {
-    await db.execute(sql`UPDATE tenants SET plot_name = ${name} WHERE plot_name = ${oldName}`);
-    await db.execute(sql`UPDATE payments SET plot_name = ${name} WHERE plot_name = ${oldName}`);
-    await db.execute(sql`UPDATE vacant_units SET plot_name = ${name} WHERE plot_name = ${oldName}`);
+    await db.execute(sql`UPDATE tenants SET plot_name = ${name} WHERE plot_name = ${oldName} AND agency_id = ${agencyId}`);
+    await db.execute(sql`UPDATE payments SET plot_name = ${name} WHERE plot_name = ${oldName} AND agency_id = ${agencyId}`);
+    await db.execute(sql`UPDATE vacant_units SET plot_name = ${name} WHERE plot_name = ${oldName} AND agency_id = ${agencyId}`);
   }
   return jsonOk(row);
 });

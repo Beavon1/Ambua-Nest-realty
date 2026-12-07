@@ -2,6 +2,8 @@ import { db } from "@/db";
 import { tenants, payments } from "@/db/schema";
 import { NextRequest, NextResponse } from "next/server";
 import { withApi, jsonError } from "@/lib/api-utils";
+import { agencyIdOf } from "@/lib/tenant";
+import { eq } from "drizzle-orm";
 
 export const dynamic = "force-dynamic";
 
@@ -25,12 +27,13 @@ function toCSV(headers: string[], rows: any[][]) {
 }
 
 export const GET = withApi(async (req: NextRequest) => {
+  const agencyId = await agencyIdOf(req);
   const { searchParams } = new URL(req.url);
   const type = searchParams.get("type") || "payments";
   const date = new Date().toISOString().slice(0, 10);
 
   if (type === "payments") {
-    const rows = await db.select().from(payments).orderBy(payments.paymentDate);
+    const rows = await db.select().from(payments).where(eq(payments.agencyId, agencyId)).orderBy(payments.paymentDate);
     const csv = toCSV(
       ["Receipt Code", "Payment Date", "For Month", "Plot", "House No", "Tenant Name", "Phone", "Amount (KSh)", "Channel", "Transaction Code", "Notes"],
       rows.map(r => [r.receiptCode, r.paymentDate, r.forMonth, r.plotName, r.houseNo, r.tenantName, r.phone, r.amount, r.channel, r.txnCode, r.notes])
@@ -41,7 +44,7 @@ export const GET = withApi(async (req: NextRequest) => {
   }
 
   if (type === "tenants") {
-    const rows = await db.select().from(tenants).orderBy(tenants.plotName, tenants.houseNo);
+    const rows = await db.select().from(tenants).where(eq(tenants.agencyId, agencyId)).orderBy(tenants.plotName, tenants.houseNo);
     const csv = toCSV(
       ["Plot", "House No", "Unit Type", "Tenant Name", "Phone", "Monthly Rent (KSh)", "Rent Due Day", "Electricity Bill (KSh)", "Water Bill (KSh)", "Penalty (KSh)", "Total Monthly Due (KSh)", "Security Deposit (KSh)", "Move-In Date", "Status", "Caretaker Room", "Caretaker Name", "Caretaker Phone", "Water Type", "Water Meter No", "Power Type", "Power Meter No"],
       rows.map(r => [r.plotName, r.houseNo, r.unitType || "Bed Sitter", r.fullName, r.phone, r.monthlyRent, r.rentDueDay, r.electricityBill, r.waterBill, r.penaltyAmount, (r.monthlyRent || 0) + (r.electricityBill || 0) + (r.waterBill || 0), r.securityDeposit, r.moveInDate, r.status, r.caretakerRoom ? "Yes" : "No", r.caretakerName || "", r.caretakerPhone || "", r.waterType || "Postpaid", r.waterMeterNo || "", r.powerType || "Prepaid", r.powerMeterNo || ""])
@@ -52,7 +55,7 @@ export const GET = withApi(async (req: NextRequest) => {
   }
 
   if (type === "codes") {
-    const rows = await db.select().from(payments).orderBy(payments.paymentDate);
+    const rows = await db.select().from(payments).where(eq(payments.agencyId, agencyId)).orderBy(payments.paymentDate);
     const withCodes = rows.filter(r => r.txnCode && r.txnCode.trim() !== "");
     const csv = toCSV(
       ["Transaction Code", "Sender / Tenant Name", "Phone Number", "House No", "Unit / Plot Name", "Amount (KSh)", "Payment Date", "For Month", "Channel", "Receipt Code"],
@@ -64,7 +67,7 @@ export const GET = withApi(async (req: NextRequest) => {
   }
 
   if (type === "summary") {
-    const [t, p] = await Promise.all([db.select().from(tenants), db.select().from(payments)]);
+    const [t, p] = await Promise.all([db.select().from(tenants).where(eq(tenants.agencyId, agencyId)), db.select().from(payments).where(eq(payments.agencyId, agencyId))]);
     const byPlot: Record<string, { expected: number; collected: number; units: number }> = {};
     t.filter(x => x.status === "Active").forEach(x => {
       if (!byPlot[x.plotName]) byPlot[x.plotName] = { expected: 0, collected: 0, units: 0 };

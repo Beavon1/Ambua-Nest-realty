@@ -8,6 +8,71 @@ import { sql } from "drizzle-orm";
  * up to date with src/db/schema.ts without drizzle-kit.
  */
 export const SCHEMA_SQL: string[] = [
+  // ---------- agencies (multi-tenant SaaS) ----------
+  `CREATE TABLE IF NOT EXISTS "agencies" (
+    "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    "slug" text NOT NULL UNIQUE,
+    "name" text NOT NULL,
+    "owner_name" text DEFAULT '',
+    "email" text DEFAULT '',
+    "phone" text DEFAULT '',
+    "password_hash" text DEFAULT '',
+    "plan" text NOT NULL DEFAULT 'starter',
+    "status" text NOT NULL DEFAULT 'trial',
+    "trial_ends_at" timestamptz,
+    "current_period_end" timestamptz,
+    "grace_days" integer NOT NULL DEFAULT 7,
+    "monthly_fee_kes" integer NOT NULL DEFAULT 1500,
+    "is_primary" boolean NOT NULL DEFAULT false,
+    "notes" text DEFAULT '',
+    "created_at" timestamptz NOT NULL DEFAULT now(),
+    "updated_at" timestamptz NOT NULL DEFAULT now()
+  )`,
+  `INSERT INTO "agencies" ("slug","name","owner_name","email","phone","plan","status","is_primary","current_period_end","monthly_fee_kes")
+     VALUES ('ambua-nest','Ambua Nest Realty Property Management','Beavon Atambo','','0722712935','pro','active',true, now() + interval '10 years', 0)
+     ON CONFLICT ("slug") DO NOTHING`,
+  // Default agency id used to backfill legacy single-tenant rows
+  `DO $$
+   DECLARE def uuid;
+   BEGIN
+     SELECT id INTO def FROM "agencies" WHERE "is_primary" = true ORDER BY "created_at" LIMIT 1;
+     IF def IS NULL THEN
+       INSERT INTO "agencies" ("slug","name","is_primary") VALUES ('ambua-nest','Ambua Nest Realty Property Management',true) RETURNING id INTO def;
+     END IF;
+     -- plots
+     ALTER TABLE "plots" ADD COLUMN IF NOT EXISTS "agency_id" uuid REFERENCES "agencies"("id") ON DELETE CASCADE;
+     UPDATE "plots" SET "agency_id" = def WHERE "agency_id" IS NULL;
+     -- tenants
+     ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "agency_id" uuid REFERENCES "agencies"("id") ON DELETE CASCADE;
+     UPDATE "tenants" SET "agency_id" = def WHERE "agency_id" IS NULL;
+     -- vacant_units
+     ALTER TABLE "vacant_units" ADD COLUMN IF NOT EXISTS "agency_id" uuid REFERENCES "agencies"("id") ON DELETE CASCADE;
+     UPDATE "vacant_units" SET "agency_id" = def WHERE "agency_id" IS NULL;
+     -- payments
+     ALTER TABLE "payments" ADD COLUMN IF NOT EXISTS "agency_id" uuid REFERENCES "agencies"("id") ON DELETE CASCADE;
+     UPDATE "payments" SET "agency_id" = def WHERE "agency_id" IS NULL;
+     -- notifications
+     ALTER TABLE "notifications" ADD COLUMN IF NOT EXISTS "agency_id" uuid REFERENCES "agencies"("id") ON DELETE CASCADE;
+     UPDATE "notifications" SET "agency_id" = def WHERE "agency_id" IS NULL;
+     -- agreements
+     ALTER TABLE "agreements" ADD COLUMN IF NOT EXISTS "agency_id" uuid REFERENCES "agencies"("id") ON DELETE CASCADE;
+     UPDATE "agreements" SET "agency_id" = def WHERE "agency_id" IS NULL;
+     -- agreement_photos (derive from agreement)
+     ALTER TABLE "agreement_photos" ADD COLUMN IF NOT EXISTS "agency_id" uuid REFERENCES "agencies"("id") ON DELETE CASCADE;
+     UPDATE "agreement_photos" p SET "agency_id" = a."agency_id" FROM "agreements" a WHERE p."agreement_id" = a."id" AND p."agency_id" IS NULL;
+     UPDATE "agreement_photos" SET "agency_id" = def WHERE "agency_id" IS NULL;
+     -- settings (one row per agency)
+     ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "agency_id" uuid REFERENCES "agencies"("id") ON DELETE CASCADE;
+     UPDATE "settings" SET "agency_id" = def WHERE "agency_id" IS NULL;
+   END $$`,
+  `CREATE INDEX IF NOT EXISTS "plots_agency_idx" ON "plots" ("agency_id")`,
+  `CREATE INDEX IF NOT EXISTS "tenants_agency_idx" ON "tenants" ("agency_id")`,
+  `CREATE INDEX IF NOT EXISTS "payments_agency_idx" ON "payments" ("agency_id")`,
+  `CREATE INDEX IF NOT EXISTS "agreements_agency_idx" ON "agreements" ("agency_id")`,
+  `CREATE INDEX IF NOT EXISTS "notifications_agency_idx" ON "notifications" ("agency_id")`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS "plots_agency_name_uidx" ON "plots" ("agency_id", "name")`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS "settings_agency_uidx" ON "settings" ("agency_id")`,
+
   // ---------- plots ----------
   `CREATE TABLE IF NOT EXISTS "plots" (
     "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -293,13 +358,13 @@ export const SCHEMA_SQL: string[] = [
 /** Columns the code requires — used to report what is missing. */
 export const REQUIRED_COLUMNS: Record<string, string[]> = {
   plots: ["id", "name", "location", "landlord_bank", "landlord_paybill", "landlord_account", "landlord_name", "management_fee_percent", "caretaker_pin", "caretaker_room", "caretaker_name", "caretaker_phone", "caretaker_room_notes", "landlord_id_no", "landlord_phone", "created_at"],
-  tenants: ["id", "plot_id", "plot_name", "house_no", "full_name", "phone", "monthly_rent", "security_deposit", "move_in_date", "status", "notice_date", "expected_move_out", "notice_notes", "rent_due_day", "electricity_bill", "water_bill", "penalty_amount", "unit_type", "caretaker_room", "caretaker_room_notes", "caretaker_name", "caretaker_phone", "water_type", "water_meter_no", "power_type", "power_meter_no", "onboarded_by", "vacate_request_status", "vacate_request_date", "vacate_request_notes", "vacate_requested_by", "vacate_requested_at", "vacate_review_note", "vacate_notice_date", "vacate_notice_via", "vacate_due_date", "vacate_cutoff_time", "vacate_notice_notes", "vacate_notice_logged_by", "vacate_notice_logged_at", "vacate_notice_ref", "vacate_ack_message", "vacate_ack_sent_at", "landlord_notice_ack_at", "landlord_notice_ack_by", "national_id", "created_at", "updated_at"],
-  vacant_units: ["id", "plot_name", "house_no", "unit_type", "monthly_rent", "status", "notes", "caretaker_room", "caretaker_room_notes", "water_type", "water_meter_no", "power_type", "power_meter_no", "created_at", "updated_at"],
-  payments: ["id", "tenant_id", "plot_name", "house_no", "tenant_name", "phone", "amount", "for_month", "channel", "txn_code", "receipt_code", "payment_date", "notes", "status", "approved_at", "review_note", "payer_phone", "paid_time", "mpesa_message", "submitted_by", "sms_verified_at", "sms_verified_by", "sms_verified_amount", "sms_verified_snippet", "created_at"],
-  notifications: ["id", "type", "title", "message", "recipient_role", "plot_name", "house_no", "tenant_name", "phone", "amount", "payment_id", "tenant_id", "status", "read_at", "created_at"],
-  agreements: ["id", "ref_no", "status", "tenant_id", "plot_name", "house_no", "unit_type", "agreement_date", "start_date", "monthly_rent", "deposit", "water_type", "power_type", "tenant_name", "tenant_token", "landlord_token", "tenant_signed_via", "caretaker_approved_at", "landlord_approved_at", "move_in_approved_at", "move_out_approved_at", "move_in_manifest_hash", "move_out_manifest_hash", "created_at"],
+  tenants: ["id", "agency_id", "plot_id", "plot_name", "house_no", "full_name", "phone", "monthly_rent", "security_deposit", "move_in_date", "status", "notice_date", "expected_move_out", "notice_notes", "rent_due_day", "electricity_bill", "water_bill", "penalty_amount", "unit_type", "caretaker_room", "caretaker_room_notes", "caretaker_name", "caretaker_phone", "water_type", "water_meter_no", "power_type", "power_meter_no", "onboarded_by", "vacate_request_status", "vacate_request_date", "vacate_request_notes", "vacate_requested_by", "vacate_requested_at", "vacate_review_note", "vacate_notice_date", "vacate_notice_via", "vacate_due_date", "vacate_cutoff_time", "vacate_notice_notes", "vacate_notice_logged_by", "vacate_notice_logged_at", "vacate_notice_ref", "vacate_ack_message", "vacate_ack_sent_at", "landlord_notice_ack_at", "landlord_notice_ack_by", "national_id", "created_at", "updated_at"],
+  vacant_units: ["id", "agency_id", "plot_name", "house_no", "unit_type", "monthly_rent", "status", "notes", "caretaker_room", "caretaker_room_notes", "water_type", "water_meter_no", "power_type", "power_meter_no", "created_at", "updated_at"],
+  payments: ["id", "agency_id", "tenant_id", "plot_name", "house_no", "tenant_name", "phone", "amount", "for_month", "channel", "txn_code", "receipt_code", "payment_date", "notes", "status", "approved_at", "review_note", "payer_phone", "paid_time", "mpesa_message", "submitted_by", "sms_verified_at", "sms_verified_by", "sms_verified_amount", "sms_verified_snippet", "created_at"],
+  notifications: ["id", "agency_id", "type", "title", "message", "recipient_role", "plot_name", "house_no", "tenant_name", "phone", "amount", "payment_id", "tenant_id", "status", "read_at", "created_at"],
+  agreements: ["id", "agency_id", "ref_no", "status", "tenant_id", "plot_name", "house_no", "unit_type", "agreement_date", "start_date", "monthly_rent", "deposit", "water_type", "power_type", "tenant_name", "tenant_token", "landlord_token", "tenant_signed_via", "caretaker_approved_at", "landlord_approved_at", "move_in_approved_at", "move_out_approved_at", "move_in_manifest_hash", "move_out_manifest_hash", "created_at"],
   agreement_photos: ["id", "agreement_id", "stage", "image_data", "sha256", "bytes", "uploader_role", "uploaded_at", "locked", "locked_at"],
-  settings: ["id", "agency_name", "manager_name", "phone", "location", "message_template", "reminder_template", "paybill_bank", "paybill_number", "paybill_account", "paybill_name", "landlord_bank", "landlord_paybill", "landlord_account", "landlord_name", "management_fee_percent", "caretaker_pin", "admin_pin", "landlord_pin", "logo_data", "stamp_data", "sms_webhook_key", "updated_at"],
+  settings: ["id", "agency_id", "agency_name", "manager_name", "phone", "location", "message_template", "reminder_template", "paybill_bank", "paybill_number", "paybill_account", "paybill_name", "landlord_bank", "landlord_paybill", "landlord_account", "landlord_name", "management_fee_percent", "caretaker_pin", "admin_pin", "landlord_pin", "logo_data", "stamp_data", "sms_webhook_key", "updated_at"],
 };
 
 export type SchemaReport = { ok: boolean; missingTables: string[]; missingColumns: Record<string, string[]> };
@@ -308,7 +373,7 @@ export type SchemaReport = { ok: boolean; missingTables: string[]; missingColumn
 export async function checkSchema(): Promise<SchemaReport> {
   const res: any = await db.execute(sql`
     SELECT table_name, column_name FROM information_schema.columns
-    WHERE table_schema = 'public' AND table_name IN ('plots','tenants','vacant_units','payments','notifications','settings','agreements','agreement_photos')
+    WHERE table_schema = 'public' AND table_name IN ('plots','tenants','vacant_units','payments','notifications','settings','agreements','agreement_photos','agencies')
   `);
   const rows: { table_name: string; column_name: string }[] = res.rows ?? res;
   const have: Record<string, Set<string>> = {};

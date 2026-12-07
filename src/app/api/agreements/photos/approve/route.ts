@@ -3,6 +3,7 @@ import { agreements, agreementPhotos, notifications } from "@/db/schema";
 import { and, asc, eq, or } from "drizzle-orm";
 import { NextRequest } from "next/server";
 import { lockStagePhotos } from "@/lib/photo-lock";
+import { agencyIdOf } from "@/lib/tenant";
 import { withApi, jsonOk, jsonError, readJsonBody, roleOf } from "@/lib/api-utils";
 
 export const dynamic = "force-dynamic";
@@ -19,6 +20,7 @@ const normId = (s: any) => String(s || "").replace(/\D/g, "");
 export const POST = withApi(async (req: NextRequest) => {
   const body = await readJsonBody(req);
   const role = roleOf(req);
+  const agencyId = await agencyIdOf(req);
   const stage = String(body.stage || "");
   if (stage !== "move_in" && stage !== "move_out") return jsonError("stage must be move_in | move_out", 400);
   if (body.agree !== true) return jsonError('Tick "I confirm the photos accurately show the condition of the unit"', 400);
@@ -31,7 +33,7 @@ export const POST = withApi(async (req: NextRequest) => {
     if (viaToken !== "tenant") return jsonError("Only the Tenant can approve condition photos", 403);
   } else {
     if (role === "landlord") return jsonError("Landlord view is read-only — condition approval is given by the Tenant.", 403);
-    a = (await db.select().from(agreements).where(eq(agreements.id, String(body.agreementId || body.id || ""))))[0];
+    a = (await db.select().from(agreements).where(and(eq(agreements.id, String(body.agreementId || body.id || "")), eq(agreements.agencyId, agencyId))))[0];
     if (!a) return jsonError("Agreement not found", 404);
   }
   if (a.status === "Voided") return jsonError("Agreement is voided", 410);
@@ -59,8 +61,8 @@ export const POST = withApi(async (req: NextRequest) => {
   const row = (await db.select().from(agreements).where(eq(agreements.id, a.id)))[0] as any;
   const label = stage === "move_in" ? "Move-In" : "Move-Out";
   try {
-    await db.insert(notifications).values({ type: "photos_approved", title: `🔒 ${label} photos approved & locked — ${a.refNo}`, message: `${approvedName} approved ${photosCount} ${label.toLowerCase()} condition photo(s) for House ${a.houseNo}, ${a.plotName} (${mode}). Manifest SHA-256 ${manifest.slice(0, 16)}…. Photos are now permanently locked for all roles.`, recipientRole: "admin", plotName: a.plotName, houseNo: a.houseNo, tenantName: a.tenantName, phone: a.tenantPhone || "", tenantId: a.tenantId, status: "unread" });
-    await db.insert(notifications).values({ type: "photos_approved", title: `🔒 ${label} photos locked — H${a.houseNo}`, message: `Tenant approved the ${label.toLowerCase()} condition photos for House ${a.houseNo}. No more changes are possible.`, recipientRole: "caretaker", plotName: a.plotName, houseNo: a.houseNo, tenantName: a.tenantName, phone: a.tenantPhone || "", tenantId: a.tenantId, status: "unread" });
+    await db.insert(notifications).values({ agencyId: a.agencyId, type: "photos_approved", title: `🔒 ${label} photos approved & locked — ${a.refNo}`, message: `${approvedName} approved ${photosCount} ${label.toLowerCase()} condition photo(s) for House ${a.houseNo}, ${a.plotName} (${mode}). Manifest SHA-256 ${manifest.slice(0, 16)}…. Photos are now permanently locked for all roles.`, recipientRole: "admin", plotName: a.plotName, houseNo: a.houseNo, tenantName: a.tenantName, phone: a.tenantPhone || "", tenantId: a.tenantId, status: "unread" });
+    await db.insert(notifications).values({ agencyId: a.agencyId, type: "photos_approved", title: `🔒 ${label} photos locked — H${a.houseNo}`, message: `Tenant approved the ${label.toLowerCase()} condition photos for House ${a.houseNo}. No more changes are possible.`, recipientRole: "caretaker", plotName: a.plotName, houseNo: a.houseNo, tenantName: a.tenantName, phone: a.tenantPhone || "", tenantId: a.tenantId, status: "unread" });
   } catch {}
   const { tenantToken, landlordToken, ...safe } = row as any;
   return jsonOk({ ...(viaToken ? safe : row), lockedPhotos: photosCount, manifestHash: manifest });

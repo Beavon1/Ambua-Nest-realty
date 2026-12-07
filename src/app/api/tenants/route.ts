@@ -3,20 +3,23 @@ import { tenants, plots, notifications, UNIT_TYPES, METER_TYPES } from "@/db/sch
 import { eq, sql } from "drizzle-orm";
 import { NextRequest } from "next/server";
 import { withApi, jsonOk, jsonError, readJsonBody, roleOf, denyRoles } from "@/lib/api-utils";
+import { agencyIdOf, agencyById, agencyUnitCount, planOf, PLANS, subscriptionOf } from "@/lib/tenant";
+import { and } from "drizzle-orm";
 
 export const dynamic = "force-dynamic";
 
-export const GET = withApi(async () => {
-  const rows = await db.select().from(tenants).orderBy(tenants.plotName, tenants.houseNo);
+export const GET = withApi(async (req: NextRequest) => {
+  const agencyId = await agencyIdOf(req);
+  const rows = await db.select().from(tenants).where(eq(tenants.agencyId, agencyId)).orderBy(tenants.plotName, tenants.houseNo);
   return jsonOk(rows);
 });
 
-async function ensurePlot(plotName: string) {
+async function ensurePlot(plotName: string, agencyId: string) {
   const name = (plotName || "").trim();
   if (!name) return null;
-  const existing = await db.select().from(plots).where(eq(plots.name, name));
+  const existing = await db.select().from(plots).where(and(eq(plots.name, name), eq(plots.agencyId, agencyId)));
   if (existing.length) return existing[0];
-  const [row] = await db.insert(plots).values({ name }).returning();
+  const [row] = await db.insert(plots).values({ name, agencyId }).returning();
   return row;
 }
 
@@ -53,18 +56,30 @@ function tenantValues(body: any, plotId: string | null) {
 
 export const POST = withApi(async (req: NextRequest) => {
   const role = denyRoles(req, ["landlord", "tenant"], "adding tenants");
+  const agencyId = await agencyIdOf(req);
   const body = await readJsonBody(req);
   if (!body.plotName || !body.houseNo || !body.fullName) {
     return jsonError("Plot, House No and Full Name required", 400);
   }
+  // Plan gate: Starter ≤30 units, Growth ≤100, Pro unlimited
+  const agency = await agencyById(agencyId);
+  if (agency) {
+    const sub = subscriptionOf(agency);
+    if (!sub.writable) return jsonError(`Subscription ${sub.status} — renew to add tenants.`, 402);
+    const limit = PLANS[planOf(agency.plan)].unitLimit;
+    if (limit > 0) {
+      const used = await agencyUnitCount(agencyId);
+      if (used >= limit) return jsonError(`Unit limit reached (${used}/${limit}) on the ${PLANS[planOf(agency.plan)].label} plan. Upgrade to Growth or Pro to add more units.`, 402, { plan: agency.plan, limit, used });
+    }
+  }
   // A unit already occupied by an active tenant cannot be double-let
-  const clash = await db.select().from(tenants).where(sql`${tenants.plotName} = ${String(body.plotName).trim()} AND LOWER(${tenants.houseNo}) = LOWER(${String(body.houseNo).trim()}) AND ${tenants.status} IN ('Active','Notice Given')`);
+  const clash = await db.select().from(tenants).where(sql`${tenants.agencyId} = ${agencyId} AND ${tenants.plotName} = ${String(body.plotName).trim()} AND LOWER(${tenants.houseNo}) = LOWER(${String(body.houseNo).trim()}) AND ${tenants.status} IN ('Active','Notice Given')`);
   if (clash.length) return jsonError(`House ${body.houseNo} in ${body.plotName} is still occupied by ${clash[0].fullName}. Request a vacate first.`, 409);
-  const plot = await ensurePlot(body.plotName);
-  const [row] = await db.insert(tenants).values({ ...tenantValues(body, plot?.id || null), onboardedBy: role === "caretaker" ? "caretaker" : "admin" }).returning();
+  const plot = await ensurePlot(body.plotName, agencyId);
+  const [row] = await db.insert(tenants).values({ ...tenantValues(body, plot?.id || null), agencyId, onboardedBy: role === "caretaker" ? "caretaker" : "admin" }).returning();
   if (role === "caretaker") {
     try {
-      await db.insert(notifications).values({ type: "tenant_onboarded", title: `🏠 Caretaker onboarded ${row.fullName} → H${row.houseNo}`, message: `${row.plotName} — ${row.fullName} (${row.phone || "no phone"}) moved into House ${row.houseNo} (${row.unitType}). Rent ${row.monthlyRent}. Review in Tenants & Units.`, recipientRole: "admin", plotName: row.plotName, houseNo: row.houseNo, tenantName: row.fullName, phone: row.phone, amount: row.monthlyRent, tenantId: row.id, status: "unread" });
+      await db.insert(notifications).values({ type: "tenant_onboarded", title: `🏠 Caretaker onboarded ${row.fullName} → H${row.houseNo}`, message: `${row.plotName} — ${row.fullName} (${row.phone || "no phone"}) moved into House ${row.houseNo} (${row.unitType}). Rent ${row.monthlyRent}. Review in Tenants & Units.`, recipientRole: "admin", agencyId, plotName: row.plotName, houseNo: row.houseNo, tenantName: row.fullName, phone: row.phone, amount: row.monthlyRent, tenantId: row.id, status: "unread" });
     } catch {}
   }
   return jsonOk(row, 201);
@@ -74,13 +89,14 @@ const CARETAKER_EDITABLE = ["unitType", "waterType", "waterMeterNo", "powerType"
 
 export const PUT = withApi(async (req: NextRequest) => {
   const role = denyRoles(req, ["landlord", "tenant"], "editing tenants");
+  const agencyId = await agencyIdOf(req);
   const body = await readJsonBody(req);
   if (!body.id) return jsonError("id required", 400);
   if (String(body.id).startsWith("temp-")) return jsonError("Tenant not yet synced to cloud — sync first", 409);
 
   if (role === "caretaker") {
     // Scoped edit: ONLY unit type + water/electricity details. Everything else is ignored.
-    const existing = await db.select().from(tenants).where(eq(tenants.id, body.id));
+    const existing = await db.select().from(tenants).where(and(eq(tenants.id, body.id), eq(tenants.agencyId, agencyId)));
     if (!existing.length) return jsonError("Tenant not found", 404);
     const patch: any = {};
     for (const k of CARETAKER_EDITABLE) if (body[k] !== undefined) patch[k] = body[k];
@@ -94,8 +110,8 @@ export const PUT = withApi(async (req: NextRequest) => {
   if (!body.plotName || !body.houseNo || !body.fullName) {
     return jsonError("Plot, House No and Full Name required", 400);
   }
-  const plot = await ensurePlot(body.plotName);
-  const prev = (await db.select().from(tenants).where(eq(tenants.id, body.id)))[0] as any;
+  const plot = await ensurePlot(body.plotName, agencyId);
+  const prev = (await db.select().from(tenants).where(and(eq(tenants.id, body.id), eq(tenants.agencyId, agencyId))))[0] as any;
   const [row] = await db
     .update(tenants)
     .set({
@@ -126,11 +142,12 @@ export const PUT = withApi(async (req: NextRequest) => {
 
 export const DELETE = withApi(async (req: NextRequest) => {
   denyRoles(req, ["caretaker", "landlord", "tenant"], "deleting tenants");
+  const agencyId = await agencyIdOf(req);
   const { searchParams } = new URL(req.url);
   const id = searchParams.get("id");
   if (!id) return jsonError("id required", 400);
   if (id.startsWith("temp-")) return jsonOk({ ok: true, skipped: "temp id" });
   // Keep payment history: payments.tenantId set null via FK, snapshot fields remain
-  await db.delete(tenants).where(eq(tenants.id, id));
+  await db.delete(tenants).where(and(eq(tenants.id, id), eq(tenants.agencyId, agencyId)));
   return jsonOk({ ok: true });
 });

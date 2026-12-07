@@ -1,6 +1,7 @@
 import { db } from "@/db";
-import { agreements, settings, agreementPhotos } from "@/db/schema";
+import { agreements, agreementPhotos } from "@/db/schema";
 import { eq, asc } from "drizzle-orm";
+import { settingsFor } from "@/lib/tenant";
 import { NextRequest, NextResponse } from "next/server";
 import { readFileSync, existsSync } from "fs";
 import path from "path";
@@ -29,7 +30,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
     const role = (req.headers.get("x-role") || "").toLowerCase();
     // Public callers (signing page) must present a valid token; app views send x-role
     if (!role && token && token !== a.tenantToken && token !== a.landlordToken) return NextResponse.json({ ok: false, error: "Invalid token" }, { status: 403 });
-    const st: any = (await db.select().from(settings).where(eq(settings.id, 1)))[0] || {};
+    const st: any = (await settingsFor(String(a.agencyId || ""))) || {};
     // Prefer the small PDF-optimised brand copies; uploaded Base64 overrides still win
     const logoSrc = st.logoData || brandDataUrl("logo-pdf.png") || brandDataUrl("logo.png");
     const stampSrc = st.stampData || brandDataUrl("stamp-pdf.png") || brandDataUrl("stamp.png");

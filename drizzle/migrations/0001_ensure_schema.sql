@@ -1,11 +1,70 @@
--- Ambua Nest Realty — idempotent schema migration
--- Safe to run multiple times. Run with:
---   psql "$DATABASE_URL" -f drizzle/migrations/0001_ensure_schema.sql
---
--- Roles: AGENT / MANAGER = Beavon Atambo  •  LANDLORD = Benedict Nyatangi
+-- Ambua Nest Realty — multi-tenant SaaS schema
+-- Safe to run repeatedly.
 
 BEGIN;
 
+CREATE TABLE IF NOT EXISTS "agencies" (
+    "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    "slug" text NOT NULL UNIQUE,
+    "name" text NOT NULL,
+    "owner_name" text DEFAULT '',
+    "email" text DEFAULT '',
+    "phone" text DEFAULT '',
+    "password_hash" text DEFAULT '',
+    "plan" text NOT NULL DEFAULT 'starter',
+    "status" text NOT NULL DEFAULT 'trial',
+    "trial_ends_at" timestamptz,
+    "current_period_end" timestamptz,
+    "grace_days" integer NOT NULL DEFAULT 7,
+    "monthly_fee_kes" integer NOT NULL DEFAULT 1500,
+    "is_primary" boolean NOT NULL DEFAULT false,
+    "notes" text DEFAULT '',
+    "created_at" timestamptz NOT NULL DEFAULT now(),
+    "updated_at" timestamptz NOT NULL DEFAULT now()
+  );
+INSERT INTO "agencies" ("slug","name","owner_name","email","phone","plan","status","is_primary","current_period_end","monthly_fee_kes")
+     VALUES ('ambua-nest','Ambua Nest Realty Property Management','Beavon Atambo','','0722712935','pro','active',true, now() + interval '10 years', 0)
+     ON CONFLICT ("slug") DO NOTHING;
+DO $$
+   DECLARE def uuid;
+   BEGIN
+     SELECT id INTO def FROM "agencies" WHERE "is_primary" = true ORDER BY "created_at" LIMIT 1;
+     IF def IS NULL THEN
+       INSERT INTO "agencies" ("slug","name","is_primary") VALUES ('ambua-nest','Ambua Nest Realty Property Management',true) RETURNING id INTO def;
+     END IF;
+     -- plots
+     ALTER TABLE "plots" ADD COLUMN IF NOT EXISTS "agency_id" uuid REFERENCES "agencies"("id") ON DELETE CASCADE;
+     UPDATE "plots" SET "agency_id" = def WHERE "agency_id" IS NULL;
+     -- tenants
+     ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "agency_id" uuid REFERENCES "agencies"("id") ON DELETE CASCADE;
+     UPDATE "tenants" SET "agency_id" = def WHERE "agency_id" IS NULL;
+     -- vacant_units
+     ALTER TABLE "vacant_units" ADD COLUMN IF NOT EXISTS "agency_id" uuid REFERENCES "agencies"("id") ON DELETE CASCADE;
+     UPDATE "vacant_units" SET "agency_id" = def WHERE "agency_id" IS NULL;
+     -- payments
+     ALTER TABLE "payments" ADD COLUMN IF NOT EXISTS "agency_id" uuid REFERENCES "agencies"("id") ON DELETE CASCADE;
+     UPDATE "payments" SET "agency_id" = def WHERE "agency_id" IS NULL;
+     -- notifications
+     ALTER TABLE "notifications" ADD COLUMN IF NOT EXISTS "agency_id" uuid REFERENCES "agencies"("id") ON DELETE CASCADE;
+     UPDATE "notifications" SET "agency_id" = def WHERE "agency_id" IS NULL;
+     -- agreements
+     ALTER TABLE "agreements" ADD COLUMN IF NOT EXISTS "agency_id" uuid REFERENCES "agencies"("id") ON DELETE CASCADE;
+     UPDATE "agreements" SET "agency_id" = def WHERE "agency_id" IS NULL;
+     -- agreement_photos (derive from agreement)
+     ALTER TABLE "agreement_photos" ADD COLUMN IF NOT EXISTS "agency_id" uuid REFERENCES "agencies"("id") ON DELETE CASCADE;
+     UPDATE "agreement_photos" p SET "agency_id" = a."agency_id" FROM "agreements" a WHERE p."agreement_id" = a."id" AND p."agency_id" IS NULL;
+     UPDATE "agreement_photos" SET "agency_id" = def WHERE "agency_id" IS NULL;
+     -- settings (one row per agency)
+     ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "agency_id" uuid REFERENCES "agencies"("id") ON DELETE CASCADE;
+     UPDATE "settings" SET "agency_id" = def WHERE "agency_id" IS NULL;
+   END $$;
+CREATE INDEX IF NOT EXISTS "plots_agency_idx" ON "plots" ("agency_id");
+CREATE INDEX IF NOT EXISTS "tenants_agency_idx" ON "tenants" ("agency_id");
+CREATE INDEX IF NOT EXISTS "payments_agency_idx" ON "payments" ("agency_id");
+CREATE INDEX IF NOT EXISTS "agreements_agency_idx" ON "agreements" ("agency_id");
+CREATE INDEX IF NOT EXISTS "notifications_agency_idx" ON "notifications" ("agency_id");
+CREATE UNIQUE INDEX IF NOT EXISTS "plots_agency_name_uidx" ON "plots" ("agency_id", "name");
+CREATE UNIQUE INDEX IF NOT EXISTS "settings_agency_uidx" ON "settings" ("agency_id");
 CREATE TABLE IF NOT EXISTS "plots" (
     "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     "name" text NOT NULL UNIQUE,

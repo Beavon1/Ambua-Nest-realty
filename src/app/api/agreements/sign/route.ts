@@ -5,6 +5,8 @@ import { NextRequest } from "next/server";
 import { withApi, jsonOk, jsonError, readJsonBody, roleOf } from "@/lib/api-utils";
 import { deriveStatus, STATUS_FULLY_APPROVED, STATUS_AGENT_STAMPED, STATUS_TENANT_SIGNED, tenantHasExecuted, landlordHasApproved, agentHasStamped } from "@/lib/agreement-text";
 import { lockStagePhotos } from "@/lib/photo-lock";
+import { agencyIdOf } from "@/lib/tenant";
+import { and } from "drizzle-orm";
 
 export const dynamic = "force-dynamic";
 
@@ -60,10 +62,11 @@ export const POST = withApi(async (req: NextRequest) => {
   if (a.status === "Voided") return jsonError("Agreement is voided", 410);
   // Public (token) requests are never Admin, even without an x-role header
   const isAdmin = role === "admin" && !viaToken && (req.headers.get("x-role") || "").toLowerCase() === "admin";
+  const agencyId = a.agencyId as string;
   const now = new Date();
   const patch: any = { updatedAt: now };
   const notify = async (recipientRole: "admin" | "caretaker" | "landlord", title: string, message: string) => {
-    try { await db.insert(notifications).values({ type: "agreement", title, message, recipientRole, plotName: a.plotName, houseNo: a.houseNo, tenantName: a.tenantName, phone: a.tenantPhone || "", tenantId: a.tenantId, status: "unread" }); } catch {}
+    try { await db.insert(notifications).values({ agencyId, type: "agreement", title, message, recipientRole, plotName: a.plotName, houseNo: a.houseNo, tenantName: a.tenantName, phone: a.tenantPhone || "", tenantId: a.tenantId, status: "unread" }); } catch {}
   };
   const finish = async (extra: any = {}) => {
     const next = { ...a, ...patch };

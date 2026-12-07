@@ -98,9 +98,11 @@ const ks = (n: number) => `KSh ${Number(n || 0).toLocaleString("en-KE")}`;
  * Only payments that are already Approved/admin-recorded can be SMS-verified; Pending
  * (caretaker) entries are reported as mismatches needing Admin approval first.
  */
-export async function verifySmsPayments(text: string, verifiedBy: "landlord" | "admin" | "webhook", actor: string): Promise<VerifySummary> {
+export async function verifySmsPayments(text: string, verifiedBy: "landlord" | "admin" | "webhook", actor: string, agencyId?: string): Promise<VerifySummary> {
   const parsed = parseSmsBlob(text);
-  const all = await db.select().from(payments);
+  const all = agencyId
+    ? await db.select().from(payments).where(sql`${payments.agencyId} = ${agencyId}`)
+    : await db.select().from(payments);
   const byCode = new Map<string, any>();
   for (const p of all) if (p.txnCode) byCode.set(norm(p.txnCode), p);
 

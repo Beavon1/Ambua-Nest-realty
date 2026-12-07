@@ -1,0 +1,46 @@
+import { db } from "@/db";
+import { agencies } from "@/db/schema";
+import { eq } from "drizzle-orm";
+import { NextRequest } from "next/server";
+import { withApi, jsonOk, jsonError, readJsonBody } from "@/lib/api-utils";
+import { resolveAgency, planOf, PLANS } from "@/lib/tenant";
+
+export const dynamic = "force-dynamic";
+const MONTH = 30 * 86400000;
+
+/** PUT /api/platform — platform-owner billing actions: renew | plan | trial | suspend | resume */
+export const PUT = withApi(async (req: NextRequest) => {
+  const me = await resolveAgency(req);
+  if (!me.isPrimary) return jsonError("Platform Owner access only", 403);
+  const body = await readJsonBody(req);
+  const id = String(body.id || "");
+  if (!id) return jsonError("id required", 400);
+  const rows = await db.select().from(agencies).where(eq(agencies.id, id));
+  const a: any = rows[0];
+  if (!a) return jsonError("Agency not found", 404);
+  const action = String(body.action || "renew").toLowerCase();
+  const patch: any = { updatedAt: new Date() };
+  if (action === "renew") {
+    const months = Math.max(1, Math.min(12, Number(body.months) || 1));
+    const base = a.currentPeriodEnd && new Date(a.currentPeriodEnd).getTime() > Date.now() ? new Date(a.currentPeriodEnd).getTime() : Date.now();
+    patch.currentPeriodEnd = new Date(base + months * MONTH);
+    patch.status = "active";
+    if (!a.monthlyFeeKes) patch.monthlyFeeKes = PLANS[planOf(a.plan)].monthlyFeeKes;
+  } else if (action === "plan") {
+    const plan = planOf(body.plan);
+    patch.plan = plan;
+    patch.monthlyFeeKes = PLANS[plan].monthlyFeeKes;
+  } else if (action === "trial") {
+    patch.status = "trial";
+    patch.trialEndsAt = new Date(Date.now() + Math.max(1, Math.min(60, Number(body.days) || 14)) * 86400000);
+  } else if (action === "suspend") {
+    patch.status = "suspended";
+  } else if (action === "resume") {
+    patch.status = "active";
+    patch.currentPeriodEnd = new Date(Date.now() + MONTH);
+  } else {
+    return jsonError("action must be renew|plan|trial|suspend|resume", 400);
+  }
+  const [row] = await db.update(agencies).set(patch).where(eq(agencies.id, id)).returning();
+  return jsonOk({ ok: true, agency: row });
+});
