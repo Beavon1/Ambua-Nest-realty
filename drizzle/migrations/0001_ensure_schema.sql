@@ -65,6 +65,18 @@ ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "vacate_request_notes" text DEFAU
 ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "vacate_requested_by" text DEFAULT '';
 ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "vacate_requested_at" timestamptz;
 ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "vacate_review_note" text DEFAULT '';
+ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "vacate_notice_date" text DEFAULT '';
+ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "vacate_notice_via" text DEFAULT '';
+ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "vacate_due_date" text DEFAULT '';
+ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "vacate_cutoff_time" text DEFAULT '14:00';
+ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "vacate_notice_notes" text DEFAULT '';
+ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "vacate_notice_logged_by" text DEFAULT '';
+ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "vacate_notice_logged_at" timestamptz;
+ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "vacate_notice_ref" text DEFAULT '';
+ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "vacate_ack_message" text DEFAULT '';
+ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "vacate_ack_sent_at" timestamptz;
+ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "landlord_notice_ack_at" timestamptz;
+ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "landlord_notice_ack_by" text DEFAULT '';
 ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "national_id" text DEFAULT '';
 CREATE TABLE IF NOT EXISTS "vacant_units" (
     "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),

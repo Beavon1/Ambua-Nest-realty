@@ -72,6 +72,18 @@ export const SCHEMA_SQL: string[] = [
   `ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "vacate_requested_by" text DEFAULT ''`,
   `ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "vacate_requested_at" timestamptz`,
   `ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "vacate_review_note" text DEFAULT ''`,
+  `ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "vacate_notice_date" text DEFAULT ''`,
+  `ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "vacate_notice_via" text DEFAULT ''`,
+  `ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "vacate_due_date" text DEFAULT ''`,
+  `ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "vacate_cutoff_time" text DEFAULT '14:00'`,
+  `ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "vacate_notice_notes" text DEFAULT ''`,
+  `ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "vacate_notice_logged_by" text DEFAULT ''`,
+  `ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "vacate_notice_logged_at" timestamptz`,
+  `ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "vacate_notice_ref" text DEFAULT ''`,
+  `ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "vacate_ack_message" text DEFAULT ''`,
+  `ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "vacate_ack_sent_at" timestamptz`,
+  `ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "landlord_notice_ack_at" timestamptz`,
+  `ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "landlord_notice_ack_by" text DEFAULT ''`,
   `ALTER TABLE "tenants" ADD COLUMN IF NOT EXISTS "national_id" text DEFAULT ''`,
 
   // ---------- vacant_units ----------
@@ -276,7 +288,7 @@ export const SCHEMA_SQL: string[] = [
 /** Columns the code requires — used to report what is missing. */
 export const REQUIRED_COLUMNS: Record<string, string[]> = {
   plots: ["id", "name", "location", "landlord_bank", "landlord_paybill", "landlord_account", "landlord_name", "management_fee_percent", "caretaker_pin", "caretaker_room", "caretaker_name", "caretaker_phone", "caretaker_room_notes", "landlord_id_no", "landlord_phone", "created_at"],
-  tenants: ["id", "plot_id", "plot_name", "house_no", "full_name", "phone", "monthly_rent", "security_deposit", "move_in_date", "status", "notice_date", "expected_move_out", "notice_notes", "rent_due_day", "electricity_bill", "water_bill", "penalty_amount", "unit_type", "caretaker_room", "caretaker_room_notes", "caretaker_name", "caretaker_phone", "water_type", "water_meter_no", "power_type", "power_meter_no", "onboarded_by", "vacate_request_status", "vacate_request_date", "vacate_request_notes", "vacate_requested_by", "vacate_requested_at", "vacate_review_note", "national_id", "created_at", "updated_at"],
+  tenants: ["id", "plot_id", "plot_name", "house_no", "full_name", "phone", "monthly_rent", "security_deposit", "move_in_date", "status", "notice_date", "expected_move_out", "notice_notes", "rent_due_day", "electricity_bill", "water_bill", "penalty_amount", "unit_type", "caretaker_room", "caretaker_room_notes", "caretaker_name", "caretaker_phone", "water_type", "water_meter_no", "power_type", "power_meter_no", "onboarded_by", "vacate_request_status", "vacate_request_date", "vacate_request_notes", "vacate_requested_by", "vacate_requested_at", "vacate_review_note", "vacate_notice_date", "vacate_notice_via", "vacate_due_date", "vacate_cutoff_time", "vacate_notice_notes", "vacate_notice_logged_by", "vacate_notice_logged_at", "vacate_notice_ref", "vacate_ack_message", "vacate_ack_sent_at", "landlord_notice_ack_at", "landlord_notice_ack_by", "national_id", "created_at", "updated_at"],
   vacant_units: ["id", "plot_name", "house_no", "unit_type", "monthly_rent", "status", "notes", "caretaker_room", "caretaker_room_notes", "water_type", "water_meter_no", "power_type", "power_meter_no", "created_at", "updated_at"],
   payments: ["id", "tenant_id", "plot_name", "house_no", "tenant_name", "phone", "amount", "for_month", "channel", "txn_code", "receipt_code", "payment_date", "notes", "status", "approved_at", "review_note", "payer_phone", "paid_time", "mpesa_message", "submitted_by", "created_at"],
   notifications: ["id", "type", "title", "message", "recipient_role", "plot_name", "house_no", "tenant_name", "phone", "amount", "payment_id", "tenant_id", "status", "read_at", "created_at"],

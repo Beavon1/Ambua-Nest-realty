@@ -55,6 +55,20 @@ export const tenants = pgTable("tenants", {
   powerMeterNo: text("power_meter_no").default(""),
   // Caretaker onboarding + vacate-request workflow (Admin approves)
   onboardedBy: text("onboarded_by").notNull().default("admin"), // admin | caretaker
+  // Logged Vacate Notice (tenant gave notice by message/call) — stamped acknowledgment workflow
+  vacateNoticeDate: text("vacate_notice_date").default(""),          // date the notice was received
+  vacateNoticeVia: text("vacate_notice_via").default(""),            // Message (WhatsApp/SMS) | Phone Call | In Person
+  vacateDueDate: text("vacate_due_date").default(""),                // expected vacate date
+  vacateCutoffTime: text("vacate_cutoff_time").default("14:00"),     // fixed deadline 2:00 PM EAT
+  vacateNoticeNotes: text("vacate_notice_notes").default(""),
+  vacateNoticeLoggedBy: text("vacate_notice_logged_by").default(""),
+  vacateNoticeLoggedAt: timestamp("vacate_notice_logged_at", { withTimezone: true }),
+  vacateNoticeRef: text("vacate_notice_ref").default(""),            // ANR-VAC-YYYY-XXXX
+  vacateAckMessage: text("vacate_ack_message").default(""),          // exact acknowledgment text sent
+  vacateAckSentAt: timestamp("vacate_ack_sent_at", { withTimezone: true }),
+  // Landlord acknowledges receipt of the notice (one-tap) — read-only role exception
+  landlordNoticeAckAt: timestamp("landlord_notice_ack_at", { withTimezone: true }),
+  landlordNoticeAckBy: text("landlord_notice_ack_by").default(""),
   vacateRequestStatus: text("vacate_request_status").notNull().default(""), // "" | Pending Approval | Approved | Rejected
   vacateRequestDate: text("vacate_request_date").default(""),
   vacateRequestNotes: text("vacate_request_notes").default(""),

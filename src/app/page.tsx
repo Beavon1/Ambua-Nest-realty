@@ -37,6 +37,18 @@ type Tenant = {
   powerType?: string;
   powerMeterNo?: string;
   onboardedBy?: string;
+  vacateNoticeDate?: string;
+  vacateNoticeVia?: string;
+  vacateDueDate?: string;
+  vacateCutoffTime?: string;
+  vacateNoticeNotes?: string;
+  vacateNoticeLoggedBy?: string;
+  vacateNoticeLoggedAt?: string;
+  vacateNoticeRef?: string;
+  vacateAckMessage?: string;
+  vacateAckSentAt?: string | null;
+  landlordNoticeAckAt?: string | null;
+  landlordNoticeAckBy?: string;
   vacateRequestStatus?: string; // "" | Pending Approval | Approved | Rejected
   vacateRequestDate?: string;
   vacateRequestNotes?: string;
@@ -307,6 +319,9 @@ export default function Home() {
   const [unitEditForm, setUnitEditForm] = useState({ unitType: DEFAULT_UNIT_TYPE, waterType: DEFAULT_WATER_TYPE, waterMeterNo: "", powerType: DEFAULT_POWER_TYPE, powerMeterNo: "" });
   const [vacateReqTenant, setVacateReqTenant] = useState<Tenant | null>(null);
   const [vacateReqForm, setVacateReqForm] = useState({ vacateDate: "", notes: "" });
+  const [vacateNoticeTenant, setVacateNoticeTenant] = useState<Tenant | null>(null);
+  const [vacateNoticeForm, setVacateNoticeForm] = useState({ via: "Message (WhatsApp/SMS)", noticeDate: todayISO(), dueDate: "", notes: "", ackMessage: "" });
+  const [vacateBusy, setVacateBusy] = useState(false);
   // Caretaker sub-tabs: entries & onboarding | house photos | agreements
   const [caretakerTab, setCaretakerTab] = useState<"work" | "photos" | "agreements">("work");
   const [unlockedCaretakers, setUnlockedCaretakers] = useState<Record<string, boolean>>({});
@@ -496,22 +511,6 @@ export default function Home() {
     showToast("House info copied — paste in WhatsApp");
   }
 
-  async function giveNotice(tenant: Tenant) {
-    setNoticeTenant(tenant);
-    setNoticeForm({ noticeDate: todayISO(), expectedMoveOut: "", notes: tenant.noticeNotes || "" });
-  }
-  async function submitNotice() {
-    if (!noticeTenant) return;
-    const payload = { ...noticeTenant, status: "Notice Given", noticeDate: noticeForm.noticeDate, expectedMoveOut: noticeForm.expectedMoveOut, noticeNotes: noticeForm.notes };
-    if (!online) { showToast("Go online to save notice"); return; }
-    const r = await apiPut<Tenant>("/api/tenants", payload);
-    if (r.ok && r.data) {
-      setTenants(prev => prev.map(t => t.id === noticeTenant.id ? r.data! : t));
-      showToast(`Notice given — ${noticeTenant.fullName} vacates ${noticeForm.expectedMoveOut || "soon"}`);
-      setNoticeTenant(null);
-      fetchAll();
-    } else showToast(`❌ Failed to give notice: ${r.error}`);
-  }
   async function confirmMoveOut(tenant: Tenant) {
     if (!confirm(`Confirm move-out for ${tenant.fullName}? Unit will be marked Vacant.`)) return;
     const payload = { ...tenant, status: "Vacant", noticeDate: "", expectedMoveOut: "", noticeNotes: "" };
@@ -1794,6 +1793,74 @@ export default function Home() {
   }
 
   /** Vacate workflow */
+  /* ---------- Vacate / Give Notice (official acknowledgment workflow) ---------- */
+  /** Default vacate date = the 5th of next month (or this month if the 5th is still ahead). */
+  function defaultVacateDate() {
+    const now = new Date();
+    const thisMonth5 = new Date(now.getFullYear(), now.getMonth(), 5);
+    const target = now.getDate() < 5 ? thisMonth5 : new Date(now.getFullYear(), now.getMonth() + 1, 5);
+    return target.toISOString().slice(0, 10);
+  }
+  function ordinalDate(iso: string) {
+    if (!iso) return "";
+    const d = new Date(iso + "T00:00:00");
+    if (isNaN(d.getTime())) return iso;
+    const day = d.getDate(); const s2 = ["th", "st", "nd", "rd"], v = day % 100;
+    const suffix = s2[(v - 20) % 10] || s2[v] || s2[0];
+    return `${day}${suffix} ${d.toLocaleDateString("en-KE", { month: "short", year: "numeric" })}`;
+  }
+  /** Official acknowledgment message — exact wording with the tenant's plot, unit, date, deposit. */
+  function buildVacateAckMessage(t: Tenant, dueDate: string) {
+    return `Hello ${t.fullName}, ${settings.agencyName} confirms receipt of your vacating notice for ${t.plotName} - House ${t.houseNo}. Please ensure you vacate and hand over the keys latest by ${ordinalDate(dueDate)} before 2:00 PM. Upon inspection and clearance of any damages or pending utility/rent balances, your refundable security deposit of KSh ${Number(t.securityDeposit || 0).toLocaleString("en-KE")} will be processed within 30 days after vacating. Thank you — ${settings.agencyName} (Eldoret).`;
+  }
+  function openVacateNotice(t: Tenant) {
+    const due = defaultVacateDate();
+    setVacateNoticeTenant(t);
+    setVacateNoticeForm({ via: "Message (WhatsApp/SMS)", noticeDate: todayISO(), dueDate: due, notes: "", ackMessage: buildVacateAckMessage(t, due) });
+  }
+  async function submitVacateNotice() {
+    const t = vacateNoticeTenant;
+    if (!t) return;
+    if (!vacateNoticeForm.dueDate) { showToast("Choose the expected vacate date"); return; }
+    if (!online) { showToast("Go online to log a vacate notice"); return; }
+    setVacateBusy(true);
+    const r = await apiPost<Tenant>("/api/tenants/vacate", { id: t.id, action: "log", vacateNoticeVia: vacateNoticeForm.via, vacateNoticeDate: vacateNoticeForm.noticeDate, vacateDueDate: vacateNoticeForm.dueDate, notes: vacateNoticeForm.notes, ackMessage: vacateNoticeForm.ackMessage });
+    setVacateBusy(false);
+    if (!r.ok || !r.data) { showToast(`❌ ${r.error}`); return; }
+    setTenants(prev => prev.map(x => x.id === t.id ? r.data! : x));
+    setVacateNoticeTenant(r.data);
+    showToast(`🚪 Vacate notice logged — due ${ordinalDate(vacateNoticeForm.dueDate)} by 2:00 PM • ref ${r.data.vacateNoticeRef}`);
+    loadNotifications();
+    fetchAll();
+  }
+  async function markAckSent(t: Tenant) {
+    const r = await apiPost<Tenant>("/api/tenants/vacate", { id: t.id, action: "ack-sent" });
+    if (r.ok && r.data) { setTenants(prev => prev.map(x => x.id === t.id ? r.data! : x)); if (vacateNoticeTenant?.id === t.id) setVacateNoticeTenant(r.data); showToast("✓ Marked: notice confirmation sent"); }
+  }
+  /** Landlord (Benedict Nyatangi) acknowledges a vacate notice — his only write action besides agreement approval. */
+  async function landlordAckNotice(t: Tenant) {
+    const logged = !!t.vacateNoticeRef && !!t.vacateDueDate;
+    const msg = logged
+      ? `Acknowledge receipt of the vacating notice for ${t.fullName} (House ${t.houseNo}, ${t.plotName})?
+
+Deadline stays ${ordinalDate(t.vacateDueDate || "")} by 2:00 PM.`
+      : `Log that ${t.fullName} (House ${t.houseNo}, ${t.plotName}) gave notice directly to you?
+
+The deadline will default to the 5th of next month, latest by 2:00 PM, and Admin + Caretaker will be alerted to send the official WhatsApp confirmation.`;
+    if (!confirm(msg)) return;
+    const r = await apiPost<Tenant & { noticeGenerated?: boolean }>("/api/tenants/vacate", { id: t.id, action: "landlord-ack" });
+    if (r.ok && r.data) {
+      setTenants(prev => prev.map(x => x.id === t.id ? r.data! : x));
+      showToast(r.data.noticeGenerated ? "✓ Notice received by Landlord — notice logged & Admin/Caretaker alerted" : "✓ Notice Received by Landlord recorded");
+      loadNotifications(); fetchAll();
+    } else showToast(`❌ ${r.error}`);
+  }
+  async function revertVacateNotice(t: Tenant) {
+    if (!confirm(`Revert the vacate notice for ${t.fullName}? The tenant returns to Active.`)) return;
+    const r = await apiPost<Tenant>("/api/tenants/vacate", { id: t.id, action: "revert-notice" });
+    if (r.ok && r.data) { setTenants(prev => prev.map(x => x.id === t.id ? r.data! : x)); setVacateNoticeTenant(null); showToast("Vacate notice reverted — tenant Active"); fetchAll(); }
+    else showToast(`❌ ${r.error}`);
+  }
   function openVacateRequest(t: Tenant) { setVacateReqTenant(t); setVacateReqForm({ vacateDate: "", notes: "" }); }
   async function submitVacateRequest() {
     if (!vacateReqTenant) return;
@@ -2552,6 +2619,9 @@ export default function Home() {
                             <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${t.status === "Active" ? "bg-emerald-50 text-emerald-700 border border-emerald-200" : "bg-slate-100 text-slate-500"}`}>{t.status}</span>
                           )}
                           {overdue && <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-red-600 text-white">⏰ Overdue — Due {dueDateLabel(t, monthFilter)}</span>}
+                          {t.vacateNoticeRef && t.vacateRequestStatus !== "Approved" && <span className="inline-flex items-center gap-1 text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-orange-100 text-orange-900 border border-orange-300">🚪 Vacate Notice Logged — Due {ordinalDate(t.vacateDueDate || "")} by 2:00 PM <button onClick={() => openVacateNotice(t)} className="bg-orange-600 text-white px-1.5 py-0.5 rounded">Open</button></span>}
+                          {t.landlordNoticeAckAt && <span className="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300" title={`${t.landlordNoticeAckBy || "Benedict Nyatangi"} • ${new Date(t.landlordNoticeAckAt).toLocaleString("en-KE")}`}>✓ Notice Received by Landlord</span>}
+                          {t.vacateNoticeRef && t.vacateRequestStatus === "Approved" && <StampChip kind="clearance" refCode={t.vacateNoticeRef} dateText={(t.vacateDueDate || "").slice(0, 10)} />}
                           {t.vacateRequestStatus === "Pending Approval" && <span className="inline-flex items-center gap-1 text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300">🚪 Vacate requested{t.vacateRequestDate ? ` for ${t.vacateRequestDate}` : ""} <button onClick={() => reviewVacate(t, "approve")} className="bg-emerald-600 text-white px-1.5 py-0.5 rounded">Approve</button><button onClick={() => reviewVacate(t, "reject")} className="bg-red-600 text-white px-1.5 py-0.5 rounded">Reject</button></span>}
                           {t.vacateRequestStatus === "Approved" && <StampChip kind="clearance" refCode={`ANR-VAC-${t.plotName.replace(/[^A-Za-z0-9]+/g, "").slice(0, 6).toUpperCase()}-${t.houseNo}`} dateText={(t.vacateRequestDate || "").slice(0, 10) || todayISO()} />}
                           {t.onboardedBy === "caretaker" && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200" title="Onboarded by caretaker">🧑‍🔧 onboarded by caretaker</span>}
@@ -2577,7 +2647,7 @@ export default function Home() {
                       </div>
                       <div className="flex sm:flex-col gap-1.5 shrink-0">
                         <button onClick={() => editTenant(t)} className="text-xs font-bold bg-slate-900 text-white px-3 py-2 rounded-lg">Edit</button>
-                        {t.status === "Active" && <button onClick={() => giveNotice(t)} className="text-xs font-bold bg-orange-500 text-white px-3 py-2 rounded-lg">🚪 Give Notice</button>}
+                        {(t.status === "Active" || t.status === "Notice Given") && <button onClick={() => openVacateNotice(t)} className="text-xs font-extrabold bg-orange-600 text-white px-3 py-2 rounded-lg">🚪 Vacate / Notice</button>}
                         {t.status === "Notice Given" && <button onClick={() => confirmMoveOut(t)} className="text-xs font-bold bg-slate-700 text-white px-3 py-2 rounded-lg">✓ Confirm Move-Out</button>}
                         {(t.status === "Active" || t.status === "Notice Given") && <button onClick={() => confirmMoveOut(t)} className="text-xs font-bold bg-slate-100 text-slate-700 border border-slate-300 px-3 py-2 rounded-lg">🏚️ Mark Vacant</button>}
                         {(t.status === "Vacant" || t.status === "Vacated") && <button onClick={async () => { const payload = { ...t, status: "Active", noticeDate: "", expectedMoveOut: "", noticeNotes: "" }; const r = await apiPut<Tenant>("/api/tenants", payload); if (r.ok && r.data) { setTenants(prev => prev.map(x => x.id === t.id ? r.data! : x)); showToast("✓ Re-activated tenant"); } else showToast(`❌ ${r.error}`); }} className="text-xs font-bold bg-emerald-600 text-white px-3 py-2 rounded-lg">↩ Re-activate</button>}
@@ -3045,6 +3115,26 @@ export default function Home() {
 
             {/* Agreements for this plot — caretaker can draft, witness, upload scans, print/download */}
             <div className={caretakerTab === "photos" ? "" : "hidden"}>
+              {(() => {
+                const moveOuts = caretakerTenants.filter(t => !!t.vacateDueDate && t.vacateRequestStatus !== "Approved");
+                if (!moveOuts.length) return null;
+                return (
+                  <div className="my-3 bg-orange-50 border-2 border-orange-300 rounded-2xl p-4">
+                    <div className="font-extrabold text-orange-900">📷 Move-Out photo reminder — {caretakerPlot}</div>
+                    <p className="text-xs text-orange-800 mt-0.5">Capture Move-Out condition photos <b>on the vacate date, before 2:00 PM</b>. Approved photos lock automatically.</p>
+                    <div className="mt-2 space-y-1.5">
+                      {moveOuts.map(t => (
+                        <div key={t.id} className="flex flex-wrap items-center justify-between gap-2 bg-white rounded-xl border border-orange-200 px-3 py-2 text-xs">
+                          <div><b>{t.fullName}</b> • House {t.houseNo} • <span className="font-extrabold text-orange-800">due {ordinalDate(t.vacateDueDate || "")} by 2:00 PM</span>
+                            {t.landlordNoticeAckAt && <span className="ml-2 text-[10px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-300 px-1.5 py-0.5 rounded-full">✓ Landlord received</span>}
+                          </div>
+                          <button onClick={() => openVacateNotice(t)} className="text-[11px] font-extrabold bg-orange-600 text-white px-2.5 py-1.5 rounded-lg">Open notice</button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
               <AgreementPanel role="caretaker" plotScope={caretakerPlot} photosOnly tenants={tenants as any} settings={{ agencyName: settings.agencyName, managerName: settings.managerName, phone: settings.phone }} logoSrc={logoSrc} stampSrc={stampSrc} showToast={showToast} waLink={waLink} />
             </div>
             <div className={caretakerTab === "agreements" ? "" : "hidden"}>
@@ -3073,7 +3163,9 @@ export default function Home() {
                             {t.phone && <a href={telLink(t.phone)} className="text-xs font-bold bg-slate-900 text-white px-2.5 py-1.5 rounded-lg mr-1">📞 Call</a>}
                             {t.phone && <a href={waLink(t.phone, generateReminderMessage(t))} target="_blank" rel="noreferrer" className="text-xs font-bold bg-green-500 text-white px-2.5 py-1.5 rounded-lg mr-1">WhatsApp</a>}
                             {(t.status === "Active" || t.status === "Notice Given") && <button onClick={() => openUnitEdit(t)} className="text-xs font-bold bg-sky-600 text-white px-2.5 py-1.5 rounded-lg mr-1" title="Edit unit type / water / electricity only">✏️ Unit</button>}
-                            {(t.status === "Active" || t.status === "Notice Given") && t.vacateRequestStatus !== "Pending Approval" && <button onClick={() => openVacateRequest(t)} className="text-xs font-bold bg-orange-500 text-white px-2.5 py-1.5 rounded-lg" title="Submit a vacate notice for Admin approval">🚪 Request Vacate</button>}
+                            {(t.status === "Active" || t.status === "Notice Given") && !t.vacateNoticeRef && <button onClick={() => openVacateNotice(t)} className="text-xs font-extrabold bg-orange-600 text-white px-2.5 py-1.5 rounded-lg" title="Log a vacate notice reported to you">🚪 Vacate / Notice</button>}
+                            {t.vacateNoticeRef && <button onClick={() => openVacateNotice(t)} className="text-[10px] font-extrabold bg-orange-100 text-orange-900 border border-orange-300 px-2 py-1 rounded-full">🚪 Move-Out due {ordinalDate(t.vacateDueDate || "")} by 2:00 PM</button>}
+                            {t.landlordNoticeAckAt && <span className="text-[10px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-300 px-2 py-1 rounded-full" title={new Date(t.landlordNoticeAckAt).toLocaleString("en-KE")}>✓ Notice Received by Landlord</span>}
                             {t.vacateRequestStatus === "Pending Approval" && <span className="inline-flex items-center gap-1 text-[10px] font-extrabold bg-amber-100 text-amber-800 px-2 py-1 rounded-full">⏳ Vacate pending Admin approval{t.vacateRequestDate ? ` (${t.vacateRequestDate})` : ""} <button onClick={() => reviewVacate(t, "cancel")} className="underline">withdraw</button></span>}
                             {t.vacateRequestStatus === "Rejected" && <span className="text-[10px] font-extrabold bg-red-100 text-red-700 px-2 py-1 rounded-full" title={t.vacateReviewNote || ""}>✗ Vacate not approved{t.vacateReviewNote ? ` — ${t.vacateReviewNote}` : ""}</span>}
                             {(t.status === "Vacant" || t.status === "Vacated") && <span className="text-[10px] font-extrabold bg-slate-800 text-white px-2 py-1 rounded-full">🏚️ Vacant — available</span>}
@@ -3123,6 +3215,66 @@ export default function Home() {
               </div>
             </div>
 
+            {(() => {
+              const scope = (t: Tenant) => landlordPlot === "all" || t.plotName === landlordPlot;
+              const notices = tenants.filter(t => scope(t) && !!t.vacateNoticeRef && t.vacateRequestStatus !== "Approved");
+              if (!notices.length) return null;
+              return (
+                <div className="bg-white rounded-2xl border-2 border-orange-300 p-4 shadow-sm">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <h3 className="font-extrabold text-orange-800">🚪 Upcoming Vacancies — {notices.length}</h3>
+                    <span className="text-[10px] font-extrabold bg-orange-100 text-orange-800 px-2 py-0.5 rounded-full">Read-only • {landlordPlot === "all" ? "All plots" : landlordPlot}</span>
+                  </div>
+                  <div className="mt-2 divide-y divide-orange-100">
+                    {notices.map(t => (
+                      <div key={t.id} className="py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div>
+                          <div className="font-extrabold text-slate-900">{t.fullName} <span className="text-slate-500 font-semibold">• House {t.houseNo} • {t.plotName} • {unitTypeOf(t)}</span></div>
+                          <div className="text-slate-600">Notice logged {t.vacateNoticeDate || "—"} via {t.vacateNoticeVia || "—"} • Deposit {fmt(t.securityDeposit)} refundable after inspection</div>
+                          <div className="flex flex-wrap items-center gap-2 mt-1">
+                            <span className="font-extrabold text-orange-800">Vacate &amp; key handover: {ordinalDate(t.vacateDueDate || "")} by 2:00 PM</span>
+                            {t.phone && <><a href={telLink(t.phone)} className="no-print text-[10px] font-bold bg-slate-900 text-white px-1.5 py-0.5 rounded">📞</a><button onClick={() => { navigator.clipboard.writeText(t.phone); showToast(`Copied ${t.phone}`); }} className="no-print text-[10px] font-bold bg-slate-100 px-1.5 py-0.5 rounded">📋</button></>}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2 mt-1.5">
+                            {t.landlordNoticeAckAt ? (
+                              <span className="text-[10px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-300 px-2 py-1 rounded-full">✓ Notice Received by Landlord — {t.landlordNoticeAckBy || "Benedict Nyatangi"} • {new Date(t.landlordNoticeAckAt).toLocaleString("en-KE", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })}</span>
+                            ) : (
+                              <button onClick={() => landlordAckNotice(t)} className="no-print text-[11px] font-extrabold bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-lg">✓ Notice Received</button>
+                            )}
+                          </div>
+                        </div>
+                        <StampChip kind="clearance" refCode={t.vacateNoticeRef || ""} dateText={(t.vacateNoticeDate || "").slice(0, 10)} />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
+            {(() => {
+              const scope = (t: Tenant) => landlordPlot === "all" || t.plotName === landlordPlot;
+              const noNotice = tenants.filter(t => scope(t) && (t.status === "Active") && !t.landlordNoticeAckAt);
+              if (!noNotice.length) return null;
+              return (
+                <div className="bg-white rounded-2xl border border-emerald-200 p-4 shadow-sm no-print">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <div>
+                      <h3 className="font-extrabold text-slate-900">✓ Notice Received — active units</h3>
+                      <p className="text-xs text-slate-500">Did a tenant give notice directly to you (call, message or in person)? Tap to acknowledge — Admin &amp; Caretaker are alerted and the deadline is set to the 5th of next month, latest 2:00 PM.</p>
+                    </div>
+                    <span className="text-[10px] font-extrabold bg-emerald-50 text-emerald-800 border border-emerald-200 px-2 py-0.5 rounded-full">{noNotice.length} unit{noNotice.length > 1 ? "s" : ""}</span>
+                  </div>
+                  <div className="mt-2 grid sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                    {noNotice.slice(0, 12).map(t => (
+                      <div key={t.id} className="flex items-center justify-between gap-2 border border-slate-200 rounded-xl px-3 py-2">
+                        <div className="min-w-0"><div className="text-xs font-extrabold text-slate-900 truncate">{t.fullName}</div><div className="text-[10px] text-slate-500 truncate">House {t.houseNo} • {t.plotName}</div></div>
+                        <button onClick={() => landlordAckNotice(t)} className="shrink-0 text-[11px] font-extrabold bg-emerald-600 text-white px-2.5 py-1.5 rounded-lg">✓ Notice Received</button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
+
             <div id="landlord-print" className="space-y-4">
               <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
                 <div className="text-center border-b-2 border-[#0F3D2E] pb-4">
@@ -3156,7 +3308,7 @@ export default function Home() {
                 <div className="p-4 border-b border-slate-100"><h3 className="font-extrabold text-slate-900">Unit-by-Unit Rent Status — {monthLabel(monthFilter)}</h3></div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-sm min-w-[900px]">
-                    <thead className="bg-slate-50 text-slate-500 text-xs uppercase"><tr><th className="text-left px-4 py-3">Plot</th><th className="text-left px-3 py-3">House</th><th className="text-left px-3 py-3">Tenant</th><th className="text-left px-3 py-3">Phone</th><th className="text-right px-3 py-3">Total Due</th><th className="text-right px-3 py-3">Paid</th><th className="text-right px-3 py-3">Balance</th><th className="text-center px-3 py-3">Status</th><th className="text-left px-3 py-3">M-Pesa Code</th></tr></thead>
+                    <thead className="bg-slate-50 text-slate-500 text-xs uppercase"><tr><th className="text-left px-4 py-3">Plot</th><th className="text-left px-3 py-3">House</th><th className="text-left px-3 py-3">Tenant</th><th className="text-left px-3 py-3">Phone</th><th className="text-right px-3 py-3">Total Due</th><th className="text-right px-3 py-3">Paid</th><th className="text-right px-3 py-3">Balance</th><th className="text-center px-3 py-3">Status</th><th className="no-print text-center px-3 py-3">Notice</th><th className="text-left px-3 py-3">M-Pesa Code</th></tr></thead>
                     <tbody>
                       {landlordUnitRows.map(r => (
                         <tr key={r.tenant.id} className="border-t border-slate-100">
@@ -3168,10 +3320,15 @@ export default function Home() {
                           <td className="text-right px-3 py-3 text-emerald-700 font-semibold">{fmt(r.paid)}</td>
                           <td className="text-right px-3 py-3 text-red-600 font-semibold">{fmt(r.balance)}</td>
                           <td className="text-center px-3 py-3"><span className={`text-xs font-bold px-2 py-1 rounded-full ${r.status === "Paid" ? "bg-emerald-100 text-emerald-700" : r.status === "Partial" ? "bg-amber-100 text-amber-700" : r.status === "Unpaid" ? "bg-red-100 text-red-700" : "bg-violet-100 text-violet-700"}`}>{r.status}</span></td>
+                          <td className="no-print px-3 py-3 text-center whitespace-nowrap">
+                            {(() => { if (!(r.tenant.status === "Active" || r.tenant.status === "Notice Given")) return <span className="text-[10px] text-slate-300">—</span>;
+                              if (r.tenant.landlordNoticeAckAt) return <span className="text-[10px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-300 px-1.5 py-0.5 rounded-full" title={`${r.tenant.landlordNoticeAckBy || "Benedict Nyatangi"} • ${new Date(r.tenant.landlordNoticeAckAt).toLocaleString("en-KE")}`}>✓ Received</span>;
+                              return <button onClick={() => landlordAckNotice(r.tenant)} className="text-[10px] font-extrabold bg-emerald-600 text-white px-2 py-1 rounded-lg" title={r.tenant.vacateDueDate ? `Vacate due ${ordinalDate(r.tenant.vacateDueDate)} by 2:00 PM` : "No notice logged yet — log it as received"}>✓ Notice Received</button>; })()}
+                          </td>
                           <td className="px-3 py-3 font-mono text-xs">{r.latestCode}{(() => { const lp = payments.filter(p => p.tenantId === r.tenant.id && p.forMonth === monthFilter); if (!lp.length) return null; const anyPending = lp.some(p => isAwaiting(p)); return <div className="mt-0.5">{anyPending ? <span className="text-[10px] font-extrabold bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded-full">⏳ Awaiting approval</span> : <span className="text-[10px] font-extrabold bg-emerald-100 text-emerald-700 px-1.5 py-0.5 rounded-full">✓ Approved</span>}</div>; })()}</td>
                         </tr>
                       ))}
-                      {landlordUnitRows.length === 0 && <tr><td colSpan={9} className="text-center py-8 text-slate-400">No units in selection</td></tr>}
+                      {landlordUnitRows.length === 0 && <tr><td colSpan={10} className="text-center py-8 text-slate-400">No units in selection</td></tr>}
                     </tbody>
                   </table>
                 </div>
@@ -4017,34 +4174,102 @@ export default function Home() {
         </div>
       )}
 
-      {/* Give Notice to Vacate Modal */}
-      {noticeTenant && (
-        <div className="fixed inset-0 bg-black/70 z-[9999] flex items-start justify-center overflow-y-auto p-3 sm:p-6" onClick={() => setNoticeTenant(null)}>
-          <div className="bg-white rounded-2xl max-w-md w-full my-4 shadow-2xl" onClick={e => e.stopPropagation()}>
-            <div className="p-5 border-b border-slate-100 bg-orange-50 rounded-t-2xl">
-              <h3 className="font-extrabold text-lg text-orange-800">🚪 Give Notice to Vacate</h3>
-              <p className="text-xs text-slate-600 mt-0.5">{noticeTenant.fullName} • {noticeTenant.plotName} • House {noticeTenant.houseNo}</p>
-            </div>
-            <div className="p-5 space-y-3">
-              <div className="grid grid-cols-2 gap-3">
-                <div><label className="text-xs font-bold text-slate-600">Notice Date</label><input type="date" value={noticeForm.noticeDate} onChange={e => setNoticeForm({ ...noticeForm, noticeDate: e.target.value })} className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-2.5 text-sm outline-none" /></div>
-                <div><label className="text-xs font-bold text-slate-600">Expected Move-Out</label><input type="date" value={noticeForm.expectedMoveOut} onChange={e => setNoticeForm({ ...noticeForm, expectedMoveOut: e.target.value })} className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-2.5 text-sm outline-none" /></div>
+      {/* Vacate / Give Notice — official acknowledgment workflow */}
+      {vacateNoticeTenant && (() => {
+        const t = vacateNoticeTenant;
+        const logged = !!t.vacateNoticeRef && !!t.vacateDueDate;
+        const due = t.vacateDueDate || vacateNoticeForm.dueDate;
+        const ack = t.vacateAckMessage || vacateNoticeForm.ackMessage || buildVacateAckMessage(t, due);
+        const stampRef = t.vacateNoticeRef || `ANR-VAC-${new Date().getFullYear()}-DRAFT`;
+        const place = `H${t.houseNo} • ${t.plotName}`;
+        return (
+          <div className="fixed inset-0 bg-black/70 z-[9999] flex items-start justify-center overflow-y-auto p-3 sm:p-6" onClick={() => setVacateNoticeTenant(null)}>
+            <div className="bg-white rounded-2xl max-w-xl w-full my-4 shadow-2xl" onClick={e => e.stopPropagation()}>
+              <div className="p-4 border-b border-orange-100 bg-orange-50 rounded-t-2xl flex items-start justify-between gap-3">
+                <div>
+                  <h3 className="font-extrabold text-lg text-orange-800">🚪 Vacate / Give Notice</h3>
+                  <p className="text-xs text-slate-600 mt-0.5">{t.fullName} • {t.plotName} • House {t.houseNo} • {t.phone || "no phone"}</p>
+                </div>
+                <button onClick={() => setVacateNoticeTenant(null)} className="w-8 h-8 rounded-full bg-white font-bold shrink-0">×</button>
               </div>
-              <div className="flex gap-1.5 flex-wrap">
-                {[["+30 days", 30], ["+60 days", 60], ["End of month", -1]].map(([label, days]) => (
-                  <button key={label as string} type="button" onClick={() => { const base = new Date(noticeForm.noticeDate || todayISO()); let d: Date; if (days === -1) d = new Date(base.getFullYear(), base.getMonth() + 1, 0); else { d = new Date(base); d.setDate(d.getDate() + (days as number)); } setNoticeForm({ ...noticeForm, expectedMoveOut: d.toISOString().slice(0, 10) }); }} className="text-[11px] font-bold bg-orange-100 text-orange-800 px-2.5 py-1 rounded-full">{label as string}</button>
-                ))}
-              </div>
-              <div><label className="text-xs font-bold text-slate-600">Notes</label><textarea value={noticeForm.notes} onChange={e => setNoticeForm({ ...noticeForm, notes: e.target.value })} placeholder="e.g. Relocating to Nairobi, deposit refund after inspection" className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-2.5 text-sm outline-none min-h-[70px]" /></div>
-              <div className="text-[11px] bg-slate-50 rounded-lg p-2 text-slate-600">Unit will show as <b>Notice Given (Vacating {noticeForm.expectedMoveOut || "date"})</b>. When they leave, tap <b>Confirm Move-Out</b> to mark it Vacant and list it under Vacant Units.</div>
-              <div className="flex gap-2 pt-1">
-                <button onClick={submitNotice} className="flex-1 bg-orange-600 text-white font-extrabold py-3 rounded-xl text-sm">Save Notice</button>
-                <button onClick={() => setNoticeTenant(null)} className="px-5 bg-slate-100 font-bold rounded-xl text-sm">Cancel</button>
+
+              <div id="vacate-print" className="p-4 space-y-3">
+                {!logged ? (
+                  <>
+                    <div>
+                      <label className="text-xs font-bold text-slate-600">Notice received via *</label>
+                      <div className="grid grid-cols-2 gap-2 mt-1">
+                        {["Message (WhatsApp/SMS)", "Phone Call", "In-Person"].map(v => (
+                          <button type="button" key={v} onClick={() => setVacateNoticeForm(f => ({ ...f, via: v }))} className={`text-xs font-bold px-3 py-2.5 rounded-xl border-2 text-left ${vacateNoticeForm.via === v ? "bg-orange-600 text-white border-orange-600" : "bg-white text-slate-700 border-slate-200"}`}>{v === "Phone Call" ? "☎️" : v === "In-Person" ? "🧑‍🤝‍🧑" : "💬"} {v}</button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-3">
+                      <div><label className="text-xs font-bold text-slate-600">Notice date</label><input type="date" value={vacateNoticeForm.noticeDate} onChange={e => setVacateNoticeForm(f => ({ ...f, noticeDate: e.target.value }))} className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-2.5 text-sm" /></div>
+                      <div>
+                        <label className="text-xs font-bold text-slate-600">Expected vacate date *</label>
+                        <input type="date" value={vacateNoticeForm.dueDate} onChange={e => setVacateNoticeForm(f => ({ ...f, dueDate: e.target.value, ackMessage: buildVacateAckMessage(t, e.target.value) }))} className="mt-1 w-full border-2 border-orange-300 rounded-xl px-3 py-2.5 text-sm" />
+                        <button type="button" onClick={() => { const d = defaultVacateDate(); setVacateNoticeForm(f => ({ ...f, dueDate: d, ackMessage: buildVacateAckMessage(t, d) })); }} className="text-[10px] font-bold text-orange-700 underline mt-0.5">Reset to 5th of next month</button>
+                      </div>
+                    </div>
+                    <div className="bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-xs text-slate-700">
+                      Logged by: <b>{roleMode.type === "caretaker" ? `Caretaker (${roleMode.plot || "plot"})` : "Admin / Agent (Beavon Atambo)"}</b> — recorded automatically on the stamped notice.
+                    </div>
+                    <div className="bg-orange-50 border-2 border-orange-300 rounded-xl p-3 text-xs text-orange-900">
+                      ⏰ <b>Fixed deadline rule:</b> vacate &amp; key handover <b>latest by 2:00 PM (14:00 EAT)</b> on <b>{ordinalDate(vacateNoticeForm.dueDate)}</b>. Applied automatically.
+                    </div>
+                    <div><label className="text-xs font-bold text-slate-600">Notes (optional)</label><textarea value={vacateNoticeForm.notes} onChange={e => setVacateNoticeForm(f => ({ ...f, notes: e.target.value }))} placeholder="e.g. Tenant called to give notice • key handover & inspection reminder" className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-2.5 text-sm min-h-[64px]" /></div>
+                    <div>
+                      <label className="text-xs font-bold text-slate-600">Auto-generated acknowledgment message (editable)</label>
+                      <textarea value={vacateNoticeForm.ackMessage || buildVacateAckMessage(t, vacateNoticeForm.dueDate)} onChange={e => setVacateNoticeForm(f => ({ ...f, ackMessage: e.target.value }))} className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-2.5 text-sm min-h-[130px]" />
+                    </div>
+                    <div className="flex gap-2">
+                      <button disabled={vacateBusy} onClick={submitVacateNotice} className="flex-1 bg-orange-600 text-white font-extrabold py-3 rounded-xl text-sm disabled:opacity-60">{vacateBusy ? "Logging…" : "🚪 Log Vacate Notice & Save"}</button>
+                      <button onClick={() => setVacateNoticeTenant(null)} className="px-5 bg-slate-100 font-bold rounded-xl text-sm">Cancel</button>
+                    </div>
+                    <p className="text-[11px] text-slate-500">Logging the notice records it with the official Ambua Nest Realty stamp, alerts the Caretaker to schedule Move-Out photos before 2:00 PM, and shows the deadline on the Landlord's view. The unit stays locked until you complete the vacate clearance.</p>
+                  </>
+                ) : (
+                  <>
+                    <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-xl p-3">
+                      <div className="text-xs">
+                        <div className="font-extrabold text-orange-800 text-sm">🚪 Vacate Notice Logged</div>
+                        <div className="text-slate-600">Due <b>{ordinalDate(due)}</b> by <b>2:00 PM</b> • via {t.vacateNoticeVia || "—"}</div>
+                        {t.landlordNoticeAckAt && <div className="mt-1 inline-block text-[10px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-300 px-2 py-0.5 rounded-full">✓ Notice Received by Landlord — {t.landlordNoticeAckBy || "Benedict Nyatangi"} • {new Date(t.landlordNoticeAckAt).toLocaleString("en-KE", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })}</div>}
+                        <div className="text-slate-500">Logged {t.vacateNoticeDate || "—"} by {t.vacateNoticeLoggedBy || "admin"}{t.vacateAckSentAt ? ` • confirmation sent ${new Date(t.vacateAckSentAt).toLocaleString("en-KE", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })}` : " • confirmation not yet sent"}</div>
+                        {t.vacateNoticeNotes && <div className="text-slate-500 italic mt-0.5">“{t.vacateNoticeNotes}”</div>}
+                      </div>
+                      <OfficialStamp kind="clearance" refCode={stampRef} dateText={t.vacateNoticeLoggedAt ? new Date(t.vacateNoticeLoggedAt).toLocaleString("en-KE", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : undefined} place={place} stampSrc={stampSrc} size="sm" />
+                    </div>
+                    <div>
+                      <label className="text-xs font-bold text-slate-600">Acknowledgment message</label>
+                      <textarea value={ack} readOnly className="mt-1 w-full border border-slate-200 bg-slate-50 rounded-xl px-3 py-2.5 text-sm min-h-[120px]" />
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      {t.phone && <a href={waLink(t.phone, ack)} target="_blank" rel="noreferrer" onClick={() => markAckSent(t)} className="bg-green-500 text-white font-extrabold py-3 rounded-xl text-sm text-center">💬 Send Notice Confirmation via WhatsApp</a>}
+                      {t.phone && <a href={smsLink(t.phone, ack)} onClick={() => markAckSent(t)} className="bg-amber-500 text-[#0F3D2E] font-extrabold py-3 rounded-xl text-sm text-center">📱 Send via SMS</a>}
+                      <button onClick={() => { navigator.clipboard.writeText(ack); showToast("Acknowledgment copied"); }} className="bg-slate-900 text-white font-extrabold py-3 rounded-xl text-sm">📋 Copy Message</button>
+                      <button onClick={() => window.print()} className="bg-white border-2 border-slate-300 font-extrabold py-3 rounded-xl text-sm">🖨 Print Stamped Notice</button>
+                    </div>
+                    {t.vacateRequestStatus === "Approved" ? (
+                      <div className="bg-slate-800 text-white rounded-xl p-3 text-xs font-bold text-center">🏚️ Vacate clearance completed — unit is Vacant &amp; available for onboarding</div>
+                    ) : (
+                      <div className="grid grid-cols-2 gap-2">
+                        <button onClick={() => reviewVacate(t, "approve")} className="bg-emerald-600 text-white font-extrabold py-3 rounded-xl text-sm">✓ Complete Vacate Clearance</button>
+                        <button onClick={() => reviewVacate(t, "reject")} className="bg-red-50 text-red-700 border border-red-200 font-bold py-3 rounded-xl text-sm">✗ Reject / Cancel Notice</button>
+                      </div>
+                    )}
+                    <div className="flex justify-between items-center">
+                      <button onClick={() => revertVacateNotice(t)} className="text-[11px] font-bold text-slate-500 underline">Revert notice (tenant stays active)</button>
+                      <button onClick={() => setVacateNoticeTenant(null)} className="px-4 py-2 bg-slate-100 font-bold rounded-xl text-sm">Close</button>
+                    </div>
+                  </>
+                )}
               </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Caretaker scoped Unit Edit Modal */}
       {unitEditTenant && (
