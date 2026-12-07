@@ -122,6 +122,10 @@ ALTER TABLE "payments" ADD COLUMN IF NOT EXISTS "payer_phone" text DEFAULT '';
 ALTER TABLE "payments" ADD COLUMN IF NOT EXISTS "paid_time" text DEFAULT '';
 ALTER TABLE "payments" ADD COLUMN IF NOT EXISTS "mpesa_message" text DEFAULT '';
 ALTER TABLE "payments" ADD COLUMN IF NOT EXISTS "submitted_by" text NOT NULL DEFAULT 'admin';
+ALTER TABLE "payments" ADD COLUMN IF NOT EXISTS "sms_verified_at" timestamptz;
+ALTER TABLE "payments" ADD COLUMN IF NOT EXISTS "sms_verified_by" text DEFAULT '';
+ALTER TABLE "payments" ADD COLUMN IF NOT EXISTS "sms_verified_amount" integer DEFAULT 0;
+ALTER TABLE "payments" ADD COLUMN IF NOT EXISTS "sms_verified_snippet" text DEFAULT '';
 UPDATE "payments" SET "approved_at" = COALESCE("approved_at", "created_at") WHERE "status" = 'Approved' AND "approved_at" IS NULL;
 CREATE TABLE IF NOT EXISTS "notifications" (
     "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -256,6 +260,7 @@ ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "caretaker_pin" text DEFAULT '12
 ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "admin_pin" text DEFAULT '1234';
 ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "landlord_pin" text DEFAULT '1234';
 ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "logo_data" text DEFAULT '';
+ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "sms_webhook_key" text DEFAULT '';
 ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "stamp_data" text DEFAULT '';
 INSERT INTO "settings" ("id") VALUES (1) ON CONFLICT ("id") DO NOTHING;
 

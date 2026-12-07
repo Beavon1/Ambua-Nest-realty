@@ -27,6 +27,7 @@ const DEFAULTS = {
   landlordPin: "1234",
   logoData: "",
   stampData: "",
+  smsWebhookKey: "",
 };
 
 export const GET = withApi(async () => {

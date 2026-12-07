@@ -92,12 +92,16 @@ type Payment = {
   paidTime?: string;
   mpesaMessage?: string;
   submittedBy?: string;
+  smsVerifiedAt?: string | null;
+  smsVerifiedBy?: string;
+  smsVerifiedAmount?: number;
+  smsVerifiedSnippet?: string;
   /** client-only: "pending" while a cloud sync is outstanding, "failed" if last attempt errored */
   syncState?: "pending" | "failed";
   syncError?: string;
 };
 type Notification = { id: string; type: string; title: string; message: string; recipientRole: string; plotName: string; houseNo: string; tenantName: string; phone: string; amount: number; paymentId: string | null; tenantId: string | null; status: string; readAt: string | null; createdAt: string };
-type Settings = { agencyName: string; managerName: string; phone: string; location: string; messageTemplate?: string; reminderTemplate?: string; paybillBank?: string; paybillNumber?: string; paybillAccount?: string; paybillName?: string; landlordBank?: string; landlordPaybill?: string; landlordAccount?: string; landlordName?: string; managementFeePercent?: number; caretakerPin?: string; adminPin?: string; landlordPin?: string; logoData?: string; stampData?: string };
+type Settings = { agencyName: string; managerName: string; phone: string; location: string; messageTemplate?: string; reminderTemplate?: string; paybillBank?: string; paybillNumber?: string; paybillAccount?: string; paybillName?: string; landlordBank?: string; landlordPaybill?: string; landlordAccount?: string; landlordName?: string; managementFeePercent?: number; caretakerPin?: string; adminPin?: string; landlordPin?: string; logoData?: string; stampData?: string; smsWebhookKey?: string };
 
 const DEFAULT_TEMPLATE = `Hello {tenantName}, thank you for your rent payment! 🏠
 
@@ -322,6 +326,10 @@ export default function Home() {
   const [vacateNoticeTenant, setVacateNoticeTenant] = useState<Tenant | null>(null);
   const [vacateNoticeForm, setVacateNoticeForm] = useState({ via: "Message (WhatsApp/SMS)", noticeDate: todayISO(), dueDate: "", notes: "", ackMessage: "" });
   const [vacateBusy, setVacateBusy] = useState(false);
+  // Bulk SMS paste & auto-match
+  const [smsPaste, setSmsPaste] = useState("");
+  const [smsBusy, setSmsBusy] = useState(false);
+  const [smsSummary, setSmsSummary] = useState<null | { processed: number; verified: number; alreadyVerified: number; mismatches: number; unmatched: number; noAmount: number; results: any[] }>(null);
   // Caretaker sub-tabs: entries & onboarding | house photos | agreements
   const [caretakerTab, setCaretakerTab] = useState<"work" | "photos" | "agreements">("work");
   const [unlockedCaretakers, setUnlockedCaretakers] = useState<Record<string, boolean>>({});
@@ -553,7 +561,7 @@ export default function Home() {
       }
       if (sr.ok && sr.data) {
         const s = sr.data;
-        const mapped = { agencyName: s.agencyName, managerName: s.managerName, phone: s.phone, location: s.location, messageTemplate: s.messageTemplate || DEFAULT_TEMPLATE, reminderTemplate: s.reminderTemplate || DEFAULT_REMINDER, paybillBank: s.paybillBank || "HFCB", paybillNumber: s.paybillNumber || "100400", paybillAccount: s.paybillAccount || "Benom", paybillName: s.paybillName || "Benom Enterprises", landlordBank: s.landlordBank || "Equity Bank", landlordPaybill: s.landlordPaybill || "247247", landlordAccount: s.landlordAccount || "407352", landlordName: s.landlordName || "Benedict Nyatangi", managementFeePercent: s.managementFeePercent ?? 10, caretakerPin: s.caretakerPin || "1234", adminPin: s.adminPin || "1234", landlordPin: s.landlordPin || "1234", logoData: s.logoData || "", stampData: s.stampData || "" };
+        const mapped = { agencyName: s.agencyName, managerName: s.managerName, phone: s.phone, location: s.location, messageTemplate: s.messageTemplate || DEFAULT_TEMPLATE, reminderTemplate: s.reminderTemplate || DEFAULT_REMINDER, paybillBank: s.paybillBank || "HFCB", paybillNumber: s.paybillNumber || "100400", paybillAccount: s.paybillAccount || "Benom", paybillName: s.paybillName || "Benom Enterprises", landlordBank: s.landlordBank || "Equity Bank", landlordPaybill: s.landlordPaybill || "247247", landlordAccount: s.landlordAccount || "407352", landlordName: s.landlordName || "Benedict Nyatangi", managementFeePercent: s.managementFeePercent ?? 10, caretakerPin: s.caretakerPin || "1234", adminPin: s.adminPin || "1234", landlordPin: s.landlordPin || "1234", logoData: s.logoData || "", stampData: s.stampData || "", smsWebhookKey: s.smsWebhookKey || "" };
         setSettings(mapped);
         setSForm(mapped);
       }
@@ -1837,6 +1845,20 @@ export default function Home() {
     const r = await apiPost<Tenant>("/api/tenants/vacate", { id: t.id, action: "ack-sent" });
     if (r.ok && r.data) { setTenants(prev => prev.map(x => x.id === t.id ? r.data! : x)); if (vacateNoticeTenant?.id === t.id) setVacateNoticeTenant(r.data); showToast("✓ Marked: notice confirmation sent"); }
   }
+  /* ---------- Bulk SMS paste & auto-match (Landlord + Admin) ---------- */
+  async function autoMatchSms() {
+    const text = smsPaste.trim();
+    if (!text) { showToast("Paste one or more M-Pesa / bank SMS messages first"); return; }
+    setSmsBusy(true);
+    const r = await apiPost<any>("/api/payments/sms-verify", { text });
+    setSmsBusy(false);
+    if (!r.ok || !r.data) { showToast(`❌ ${r.error}`); return; }
+    setSmsSummary(r.data);
+    const { verified, mismatches, unmatched, alreadyVerified, noAmount, processed } = r.data;
+    showToast(`📩 ${processed} SMS code${processed === 1 ? "" : "s"} read — ${verified} auto-confirmed, ${mismatches} mismatch, ${unmatched} unmatched${alreadyVerified ? `, ${alreadyVerified} already verified` : ""}${noAmount ? `, ${noAmount} no-amount` : ""}`);
+    if (verified > 0) { fetchAll(); loadNotifications(); }
+  }
+
   /** Landlord (Benedict Nyatangi) acknowledges a vacate notice — his only write action besides agreement approval. */
   async function landlordAckNotice(t: Tenant) {
     const logged = !!t.vacateNoticeRef && !!t.vacateDueDate;
@@ -2832,7 +2854,7 @@ The deadline will default to the 5th of next month, latest by 2:00 PM, and Admin
                         <td className="text-center px-3 py-3">{monthLabel(p.forMonth)}</td>
                         <td className="text-right px-3 py-3 font-extrabold text-emerald-700">{fmt(p.amount)}</td>
                         <td className="px-3 py-3 text-xs">{p.channel}</td>
-                        <td className="px-3 py-3 text-xs font-mono">{p.txnCode || "—"}<div className="mt-1"><span className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded-full ${statusBadge(p.status).cls}`} title={p.reviewNote || ""}>{statusBadge(p.status).label}</span></div></td>
+                        <td className="px-3 py-3 text-xs font-mono">{p.txnCode || "—"}<div className="mt-1 flex flex-wrap gap-1 items-center"><span className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded-full ${statusBadge(p.status).cls}`} title={p.reviewNote || ""}>{statusBadge(p.status).label}</span>{p.smsVerifiedAt && <span className="text-[9px] font-extrabold px-1.5 py-0.5 rounded-full bg-emerald-600 text-white" title={`SMS verified by ${p.smsVerifiedBy} • ${new Date(p.smsVerifiedAt).toLocaleString("en-KE")}`}>✓ SMS</span>}</div></td>
                         <td className="text-center px-3 py-3 whitespace-nowrap">
                           {isAwaiting(p) ? (
                             <>
@@ -3215,6 +3237,22 @@ The deadline will default to the 5th of next month, latest by 2:00 PM, and Admin
               </div>
             </div>
 
+            {roleMode.type === "landlord" && (
+              <div className="bg-white rounded-2xl border-2 border-emerald-300 shadow-sm p-4 no-print">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <h3 className="font-extrabold text-slate-900 text-lg">📩 Verify Payments from Phone SMS</h3>
+                    <p className="text-xs text-slate-600 mt-0.5">Benedict Nyatangi — paste M-Pesa / HFC Paybill / bank alerts from your phone. Codes &amp; amounts are auto-matched to recorded payments; exact matches are confirmed &amp; stamped instantly.</p>
+                  </div>
+                  <button onClick={() => setActiveTab("money")} className="text-[11px] font-extrabold bg-emerald-600 text-white px-3 py-2 rounded-lg">Open full verification panel →</button>
+                </div>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <button onClick={() => setActiveTab("money")} className="bg-slate-900 text-white font-bold px-4 py-2.5 rounded-xl text-xs">📩 Paste SMS &amp; Auto-Match</button>
+                  {payments.some((p: any) => p.smsVerifiedAt) && <span className="text-[11px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 px-2 py-1.5 rounded-lg">✓ {payments.filter((p: any) => p.smsVerifiedAt).length} payment(s) SMS-verified</span>}
+                </div>
+              </div>
+            )}
+
             {(() => {
               const scope = (t: Tenant) => landlordPlot === "all" || t.plotName === landlordPlot;
               const notices = tenants.filter(t => scope(t) && !!t.vacateNoticeRef && t.vacateRequestStatus !== "Approved");
@@ -3488,6 +3526,73 @@ The deadline will default to the 5th of next month, latest by 2:00 PM, and Admin
         {/* MONEY COLLECTED TAB (Admin + Landlord) */}
         {activeTab === "money" && (
           <div className="space-y-4 mt-4 pb-10">
+        {/* 📩 Bulk SMS Paste & Auto-Match — verify payments from phone SMS (Landlord + Admin) */}
+        {activeTab === "money" && (roleMode.type === "landlord" || roleMode.type === "admin") && (
+          <div className="bg-white rounded-2xl border-2 border-emerald-300 shadow-sm p-4 no-print">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h3 className="font-extrabold text-slate-900 text-lg">📩 Verify Payments from Phone SMS</h3>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  {roleMode.type === "landlord" ? "Benedict Nyatangi — " : ""}Paste one or many copied SMS alerts from your phone (M-Pesa, HFC Paybill 100400, bank alerts). Codes &amp; KSh amounts are extracted automatically and matched against recorded payments.
+                </p>
+              </div>
+              <span className="text-[10px] font-extrabold bg-emerald-50 text-emerald-800 border border-emerald-200 px-2 py-1 rounded-full">Auto-stamped ✓ Verified by {roleMode.type === "landlord" ? "Landlord" : "Admin"} SMS</span>
+            </div>
+            <textarea
+              value={smsPaste}
+              onChange={e => setSmsPaste(e.target.value)}
+              placeholder={`Paste SMS messages here, one per line or all together. Examples:
+
+QK7X9P2M4N Confirmed. Ksh25,000.00 received from WANJIKU MUTHONI 0712345678 on 5/1/27 at 10:12 AM.
+
+HFCB: Paybill 100400 — Ksh 16,000.00 received from MARTIN KARIUKI. Ref: SGH4K2LP9Q.`}
+              className="mt-3 w-full border-2 border-slate-300 rounded-xl px-3 py-2.5 text-sm min-h-[130px] font-mono outline-none focus:border-emerald-500"
+            />
+            <div className="flex flex-wrap gap-2 mt-2">
+              <button disabled={smsBusy} onClick={autoMatchSms} className="bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold px-5 py-3 rounded-xl text-sm disabled:opacity-60">{smsBusy ? "Matching…" : "⚡ Auto-Match & Confirm"}</button>
+              <button onClick={() => { setSmsPaste(""); setSmsSummary(null); }} className="bg-slate-100 font-bold px-4 py-3 rounded-xl text-sm">Clear</button>
+              <button onClick={async () => { const r = await apiGet<any>("/api/settings"); const k = r.ok && r.data ? (r.data.smsWebhookKey || "ANR-SMS-KEY") : "ANR-SMS-KEY"; navigator.clipboard.writeText(`${window.location.origin}/api/payments/sms-webhook  •  key: ${k}`); showToast("Webhook URL & agency key copied — paste into your Android SMS forwarder"); }} className="bg-slate-900 text-white font-bold px-4 py-3 rounded-xl text-sm">🔗 Copy Webhook URL &amp; Key</button>
+              <span className="text-[11px] text-slate-500 self-center">Exact match (code + amount) is auto-confirmed &amp; stamped; mismatches are flagged, never auto-approved.</span>
+            </div>
+
+            {smsSummary && (
+              <div className="mt-3">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3"><div className="text-[10px] font-extrabold uppercase text-emerald-600">Auto-confirmed</div><div className="text-xl font-extrabold text-emerald-800">{smsSummary.verified}</div></div>
+                  <div className="bg-amber-50 border border-amber-200 rounded-xl p-3"><div className="text-[10px] font-extrabold uppercase text-amber-600">Amount mismatch</div><div className="text-xl font-extrabold text-amber-800">{smsSummary.mismatches}</div></div>
+                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-3"><div className="text-[10px] font-extrabold uppercase text-slate-500">Unmatched codes</div><div className="text-xl font-extrabold text-slate-700">{smsSummary.unmatched}</div></div>
+                  <div className="bg-sky-50 border border-sky-200 rounded-xl p-3"><div className="text-[10px] font-extrabold uppercase text-sky-600">Already verified</div><div className="text-xl font-extrabold text-sky-800">{smsSummary.alreadyVerified}</div></div>
+                </div>
+                <div className="mt-2 text-sm font-extrabold text-slate-800">{smsSummary.verified} payment{smsSummary.verified === 1 ? "" : "s"} auto-confirmed, {smsSummary.mismatches} mismatch{smsSummary.mismatches === 1 ? "" : "es"}{smsSummary.unmatched ? `, ${smsSummary.unmatched} unmatched` : ""}{smsSummary.noAmount ? `, ${smsSummary.noAmount} without an amount` : ""} — {smsSummary.processed} code{smsSummary.processed === 1 ? "" : "s"} read.</div>
+                <div className="mt-2 divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden max-h-72 overflow-y-auto">
+                  {smsSummary.results.map((r: any, i: number) => {
+                    const style = r.outcome === "verified" ? "bg-emerald-50" : r.outcome === "mismatch" ? "bg-amber-50" : r.outcome === "already-verified" ? "bg-sky-50" : "bg-white";
+                    const badge = r.outcome === "verified" ? "bg-emerald-600 text-white" : r.outcome === "mismatch" ? "bg-amber-500 text-white" : r.outcome === "already-verified" ? "bg-sky-600 text-white" : r.outcome === "no-amount" ? "bg-slate-500 text-white" : "bg-red-600 text-white";
+                    const label = r.outcome === "verified" ? "✓ VERIFIED & STAMPED" : r.outcome === "mismatch" ? "⚠ AMOUNT MISMATCH" : r.outcome === "already-verified" ? "✓ ALREADY VERIFIED" : r.outcome === "no-amount" ? "NO AMOUNT" : "✗ NOT IN SYSTEM";
+                    return (
+                      <div key={`${r.code}-${i}`} className={`${style} px-3 py-2 flex flex-wrap items-center justify-between gap-2`}>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-mono font-extrabold text-xs bg-slate-900 text-white px-1.5 py-0.5 rounded">{r.code}</span>
+                            <span className={`text-[9px] font-extrabold px-1.5 py-0.5 rounded-full ${badge}`}>{label}</span>
+                            {r.amount > 0 && <span className="text-xs font-bold">{fmt(r.amount)}</span>}
+                          </div>
+                          <div className="text-[11px] text-slate-700 mt-0.5">{r.message}</div>
+                          {r.tenantName && <div className="text-[10px] text-slate-500">{r.plotName} • House {r.houseNo} • {r.tenantName} • receipt {r.receiptCode}</div>}
+                        </div>
+                        {r.outcome === "verified" && r.paymentId && <button onClick={() => { const p = payments.find(x => x.id === r.paymentId); if (p) setReceipt(p); }} className="text-[10px] font-bold bg-slate-900 text-white px-2 py-1 rounded-lg">Receipt</button>}
+                        {r.outcome === "mismatch" && r.paymentId && <button onClick={() => { const p = payments.find(x => x.id === r.paymentId); if (p) editPayment(p); }} className="text-[10px] font-bold bg-amber-600 text-white px-2 py-1 rounded-lg">Fix amount</button>}
+                      </div>
+                    );
+                  })}
+                  {smsSummary.results.length === 0 && <div className="p-4 text-center text-xs text-slate-500">No transaction codes were found in the pasted text. Copy the full SMS including the reference code.</div>}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+
             <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm no-print flex flex-col sm:flex-row justify-between gap-3 items-start sm:items-center">
               <div>
                 <h3 className="font-extrabold text-slate-900 text-lg">💵 Money Collected — {monthLabel(monthFilter)}</h3>
@@ -3535,7 +3640,7 @@ The deadline will default to the 5th of next month, latest by 2:00 PM, and Admin
                         <td className="px-3 py-2">{r.tenant.houseNo}</td>
                         <td className="text-right px-3 py-2 font-bold">{fmt(r.paid)}</td>
                         <td className="px-3 py-2 font-mono text-xs">{r.latest?.txnCode || "—"}</td>
-                        <td className="text-center px-3 py-2"><span className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${r.latest && isApproved(r.latest) ? "bg-emerald-100 text-emerald-700" : "bg-amber-100 text-amber-700"}`}>{r.latest && isApproved(r.latest) ? "Approved" : "Pending"}</span></td>
+                        <td className="text-center px-3 py-2"><span className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${r.latest && isApproved(r.latest) ? "bg-emerald-100 text-emerald-700" : "bg-amber-100 text-amber-700"}`}>{r.latest && isApproved(r.latest) ? "Approved" : "Pending"}</span>{(r.latest as any)?.smsVerifiedAt && <div className="text-[9px] font-extrabold text-emerald-700 mt-0.5">✓ SMS</div>}</td>
                       </tr>
                     ))}
                     {moneyRows.length === 0 && <tr><td colSpan={5} className="text-center py-8 text-slate-400">No payments recorded this month</td></tr>}
@@ -3843,6 +3948,14 @@ The deadline will default to the 5th of next month, latest by 2:00 PM, and Admin
                     <textarea value={sForm.reminderTemplate || ""} onChange={e => setSForm({ ...sForm, reminderTemplate: e.target.value })} className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-2.5 text-sm outline-none min-h-[140px] font-mono" />
                     <button type="button" onClick={() => setSForm({ ...sForm, reminderTemplate: DEFAULT_REMINDER })} className="text-[11px] font-bold text-orange-700 bg-orange-50 px-2 py-1 rounded-full mt-1">Reset to Default Reminder</button>
                   </div>
+                  <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3 space-y-2">
+                    <div className="text-xs font-extrabold uppercase tracking-wider text-emerald-800">📩 SMS Forwarder Webhook (optional)</div>
+                    <p className="text-[11px] text-slate-600">If you use an Android SMS-forwarder app, point it at <code className="bg-white px-1 rounded">/api/payments/sms-webhook</code> with this key (header <code className="bg-white px-1 rounded">x-agency-key</code>). It runs the same auto-match logic.</p>
+                    <div className="flex gap-2">
+                      <input value={sForm.smsWebhookKey || ""} onChange={e => setSForm({ ...sForm, smsWebhookKey: e.target.value })} placeholder="ANR-SMS-KEY" className="flex-1 border border-slate-300 rounded-xl px-3 py-2.5 text-sm outline-none bg-white font-mono" />
+                      <button type="button" onClick={() => setSForm({ ...sForm, smsWebhookKey: `ANR-${Math.random().toString(36).slice(2, 10).toUpperCase()}` })} className="bg-emerald-600 text-white font-bold px-3 rounded-xl text-xs">Generate</button>
+                    </div>
+                  </div>
                   <div className="bg-slate-900 text-white rounded-xl p-3 space-y-3">
                     <div className="text-xs font-extrabold uppercase tracking-wider text-slate-300">🏦 Landlord Payout / Agency Commission Account (Global Defaults)</div>
                     <div className="grid grid-cols-2 gap-3">
@@ -4096,6 +4209,13 @@ The deadline will default to the 5th of next month, latest by 2:00 PM, and Admin
                   </div>
                 ) : (
                   <div className={`mt-4 border border-dashed rounded-xl p-3 text-center text-[11px] font-semibold ${receipt.status === "Not Approved" ? "bg-red-50 border-red-300 text-red-800" : "bg-amber-50 border-amber-300 text-amber-800"}`}>{receipt.status === "Not Approved" ? `This payment was NOT approved by Admin${receipt.reviewNote ? ` — ${receipt.reviewNote}` : ""}. No official stamp.` : "This receipt is provisional. The official stamp will appear once Admin approves the payment."}</div>
+                )}
+                {receipt.smsVerifiedAt && (
+                  <div className="mt-3 bg-emerald-50 border-2 border-emerald-500 rounded-xl p-2.5 text-center">
+                    <div className="text-[11px] font-extrabold text-emerald-800">✓ VERIFIED BY {String(receipt.smsVerifiedBy || "").toUpperCase()} SMS{(receipt.smsVerifiedBy || "").length ? "" : ""}</div>
+                    <div className="text-[10px] text-slate-600">{new Date(receipt.smsVerifiedAt).toLocaleString("en-KE", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })} • SMS amount {fmt(Number(receipt.smsVerifiedAmount || 0))}</div>
+                    {receipt.smsVerifiedSnippet && <div className="text-[9px] text-slate-500 italic mt-0.5 truncate" title={receipt.smsVerifiedSnippet}>“{receipt.smsVerifiedSnippet.slice(0, 90)}”</div>}
+                  </div>
                 )}
                 <div className="mt-4 flex justify-center"><StampChip kind={isApproved(receipt) ? "approved" : "official"} refCode={receipt.receiptCode} dateText={receipt.paymentDate} /></div>
                 <p className="text-center text-[11px] text-slate-400 mt-2">Thank you for your payment. • {settings.agencyName} • {settings.location}</p>

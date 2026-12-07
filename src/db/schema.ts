@@ -119,6 +119,11 @@ export const payments = pgTable("payments", {
   paidTime: text("paid_time").default(""),
   mpesaMessage: text("mpesa_message").default(""),
   submittedBy: text("submitted_by").notNull().default("admin"), // admin | caretaker
+  // Landlord / Admin SMS auto-verification
+  smsVerifiedAt: timestamp("sms_verified_at", { withTimezone: true }),
+  smsVerifiedBy: text("sms_verified_by").default(""),            // landlord | admin | webhook
+  smsVerifiedAmount: integer("sms_verified_amount").default(0),  // amount as seen in the SMS
+  smsVerifiedSnippet: text("sms_verified_snippet").default(""),  // the matched SMS line
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
@@ -269,6 +274,7 @@ export const settings = pgTable("settings", {
   caretakerPin: text("caretaker_pin").default("1234"),
   adminPin: text("admin_pin").default("1234"),
   landlordPin: text("landlord_pin").default("1234"),
+  smsWebhookKey: text("sms_webhook_key").default(""),
   logoData: text("logo_data").default(""),
   stampData: text("stamp_data").default(""),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),

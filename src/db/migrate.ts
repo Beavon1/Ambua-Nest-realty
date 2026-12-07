@@ -133,6 +133,10 @@ export const SCHEMA_SQL: string[] = [
   `ALTER TABLE "payments" ADD COLUMN IF NOT EXISTS "paid_time" text DEFAULT ''`,
   `ALTER TABLE "payments" ADD COLUMN IF NOT EXISTS "mpesa_message" text DEFAULT ''`,
   `ALTER TABLE "payments" ADD COLUMN IF NOT EXISTS "submitted_by" text NOT NULL DEFAULT 'admin'`,
+  `ALTER TABLE "payments" ADD COLUMN IF NOT EXISTS "sms_verified_at" timestamptz`,
+  `ALTER TABLE "payments" ADD COLUMN IF NOT EXISTS "sms_verified_by" text DEFAULT ''`,
+  `ALTER TABLE "payments" ADD COLUMN IF NOT EXISTS "sms_verified_amount" integer DEFAULT 0`,
+  `ALTER TABLE "payments" ADD COLUMN IF NOT EXISTS "sms_verified_snippet" text DEFAULT ''`,
   // Existing rows were recorded by Admin → treat as Approved with a timestamp
   `UPDATE "payments" SET "approved_at" = COALESCE("approved_at", "created_at") WHERE "status" = 'Approved' AND "approved_at" IS NULL`,
 
@@ -281,6 +285,7 @@ export const SCHEMA_SQL: string[] = [
   `ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "admin_pin" text DEFAULT '1234'`,
   `ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "landlord_pin" text DEFAULT '1234'`,
   `ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "logo_data" text DEFAULT ''`,
+  `ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "sms_webhook_key" text DEFAULT ''`,
   `ALTER TABLE "settings" ADD COLUMN IF NOT EXISTS "stamp_data" text DEFAULT ''`,
   `INSERT INTO "settings" ("id") VALUES (1) ON CONFLICT ("id") DO NOTHING`,
 ];
@@ -290,11 +295,11 @@ export const REQUIRED_COLUMNS: Record<string, string[]> = {
   plots: ["id", "name", "location", "landlord_bank", "landlord_paybill", "landlord_account", "landlord_name", "management_fee_percent", "caretaker_pin", "caretaker_room", "caretaker_name", "caretaker_phone", "caretaker_room_notes", "landlord_id_no", "landlord_phone", "created_at"],
   tenants: ["id", "plot_id", "plot_name", "house_no", "full_name", "phone", "monthly_rent", "security_deposit", "move_in_date", "status", "notice_date", "expected_move_out", "notice_notes", "rent_due_day", "electricity_bill", "water_bill", "penalty_amount", "unit_type", "caretaker_room", "caretaker_room_notes", "caretaker_name", "caretaker_phone", "water_type", "water_meter_no", "power_type", "power_meter_no", "onboarded_by", "vacate_request_status", "vacate_request_date", "vacate_request_notes", "vacate_requested_by", "vacate_requested_at", "vacate_review_note", "vacate_notice_date", "vacate_notice_via", "vacate_due_date", "vacate_cutoff_time", "vacate_notice_notes", "vacate_notice_logged_by", "vacate_notice_logged_at", "vacate_notice_ref", "vacate_ack_message", "vacate_ack_sent_at", "landlord_notice_ack_at", "landlord_notice_ack_by", "national_id", "created_at", "updated_at"],
   vacant_units: ["id", "plot_name", "house_no", "unit_type", "monthly_rent", "status", "notes", "caretaker_room", "caretaker_room_notes", "water_type", "water_meter_no", "power_type", "power_meter_no", "created_at", "updated_at"],
-  payments: ["id", "tenant_id", "plot_name", "house_no", "tenant_name", "phone", "amount", "for_month", "channel", "txn_code", "receipt_code", "payment_date", "notes", "status", "approved_at", "review_note", "payer_phone", "paid_time", "mpesa_message", "submitted_by", "created_at"],
+  payments: ["id", "tenant_id", "plot_name", "house_no", "tenant_name", "phone", "amount", "for_month", "channel", "txn_code", "receipt_code", "payment_date", "notes", "status", "approved_at", "review_note", "payer_phone", "paid_time", "mpesa_message", "submitted_by", "sms_verified_at", "sms_verified_by", "sms_verified_amount", "sms_verified_snippet", "created_at"],
   notifications: ["id", "type", "title", "message", "recipient_role", "plot_name", "house_no", "tenant_name", "phone", "amount", "payment_id", "tenant_id", "status", "read_at", "created_at"],
   agreements: ["id", "ref_no", "status", "tenant_id", "plot_name", "house_no", "unit_type", "agreement_date", "start_date", "monthly_rent", "deposit", "water_type", "power_type", "tenant_name", "tenant_token", "landlord_token", "tenant_signed_via", "caretaker_approved_at", "landlord_approved_at", "move_in_approved_at", "move_out_approved_at", "move_in_manifest_hash", "move_out_manifest_hash", "created_at"],
   agreement_photos: ["id", "agreement_id", "stage", "image_data", "sha256", "bytes", "uploader_role", "uploaded_at", "locked", "locked_at"],
-  settings: ["id", "agency_name", "manager_name", "phone", "location", "message_template", "reminder_template", "paybill_bank", "paybill_number", "paybill_account", "paybill_name", "landlord_bank", "landlord_paybill", "landlord_account", "landlord_name", "management_fee_percent", "caretaker_pin", "admin_pin", "landlord_pin", "logo_data", "stamp_data", "updated_at"],
+  settings: ["id", "agency_name", "manager_name", "phone", "location", "message_template", "reminder_template", "paybill_bank", "paybill_number", "paybill_account", "paybill_name", "landlord_bank", "landlord_paybill", "landlord_account", "landlord_name", "management_fee_percent", "caretaker_pin", "admin_pin", "landlord_pin", "logo_data", "stamp_data", "sms_webhook_key", "updated_at"],
 };
 
 export type SchemaReport = { ok: boolean; missingTables: string[]; missingColumns: Record<string, string[]> };
