@@ -211,3 +211,19 @@ export const sessions = pgTable("sessions", {
   expiresAt: timestamp("expires_at"),
   createdAt: timestamp("created_at").defaultNow(),
 });
+
+export const rentPayments = pgTable("rent_payments", {
+  id: text("id").primaryKey(),
+  agencyId: text("agency_id"),
+  tenantId: text("tenant_id"),
+  plotId: text("plot_id"),
+  amount: integer("amount").default(0).notNull(),
+  paymentMethod: text("payment_method"),
+  referenceCode: text("reference_code"),
+  paymentType: text("payment_type").default("rent").notNull(),
+  billingMonth: text("billing_month"),
+  status: text("status").default("pending").notNull(),
+  notes: text("notes"),
+  paidAt: timestamp("paid_at"),
+  createdAt: timestamp("created_at").defaultNow(),
+});
