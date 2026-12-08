@@ -1,16 +1,20 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
+import { NEUTRAL_NAME } from "@/lib/brand";
 import "./globals.css";
 
+// Neutral default: pages set their own title from the logged-in agency.
 export const metadata: Metadata = {
-  title: "Ambua Nest Realty Property Management",
-  description: "Manage rental plots, tenants, M-Pesa payments, balances and reports for Ambua Nest Realty - Eldoret.",
+  title: NEUTRAL_NAME,
+  description: "Property and rent management workspace.",
 };
+
+export const viewport: Viewport = { width: "device-width", initialScale: 1 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en">
-      <body className="bg-[#F7F5F0] text-slate-900 antialiased">{children}</body>
+      <body className="bg-slate-50 text-slate-900 antialiased">{children}</body>
     </html>
   );
 }
