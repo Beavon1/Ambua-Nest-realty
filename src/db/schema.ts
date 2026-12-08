@@ -1,4 +1,5 @@
-import { pgTable, text, integer, serial, timestamp } from "drizzle-orm/pg-core";
+import { pgTable, text, integer, serial, timestamp, boolean } from "drizzle-orm/pg-core";
+import { randomUUID } from "crypto";
 
 export const UNIT_TYPES = [
   "Bedsitter",
@@ -13,7 +14,7 @@ export const UNIT_TYPES = [
 export const METER_TYPES = ["Token", "Postpaid", "Sub-meter", "Flat Rate"] as const;
 
 export const agencies = pgTable("agencies", {
-  id: text("id").primaryKey(),
+  id: text("id").primaryKey().$defaultFn(() => randomUUID()),
   name: text("name").notNull(),
   slug: text("slug"),
   ownerName: text("owner_name"),
@@ -23,7 +24,10 @@ export const agencies = pgTable("agencies", {
   planCode: text("plan_code"),
   status: text("status").default("active").notNull(),
   subscriptionStatus: text("subscription_status"),
-  isPrimary: integer("is_primary").default(0).notNull(),
+  monthlyFeeKes: integer("monthly_fee_kes").default(0).notNull(),
+  graceDays: integer("grace_days").default(7).notNull(),
+  notes: text("notes"),
+  isPrimary: boolean("is_primary").default(false).notNull(),
   platformWebhookKey: text("platform_webhook_key"),
   currentPeriodEnd: timestamp("current_period_end"),
   trialEndsAt: timestamp("trial_ends_at"),
@@ -33,7 +37,7 @@ export const agencies = pgTable("agencies", {
 export type AgencyRow = typeof agencies.$inferSelect;
 
 export const plots = pgTable("plots", {
-  id: text("id").primaryKey(),
+  id: text("id").primaryKey().$defaultFn(() => randomUUID()),
   agencyId: text("agency_id"),
   name: text("name").notNull(),
   location: text("location"),
@@ -44,7 +48,7 @@ export const plots = pgTable("plots", {
 });
 
 export const tenants = pgTable("tenants", {
-  id: text("id").primaryKey(),
+  id: text("id").primaryKey().$defaultFn(() => randomUUID()),
   agencyId: text("agency_id"),
   plotId: text("plot_id"),
   fullName: text("full_name").notNull(),
@@ -65,7 +69,7 @@ export const tenants = pgTable("tenants", {
 });
 
 export const vacantUnits = pgTable("vacant_units", {
-  id: text("id").primaryKey(),
+  id: text("id").primaryKey().$defaultFn(() => randomUUID()),
   agencyId: text("agency_id"),
   plotId: text("plot_id"),
   unitNumber: text("unit_number").notNull(),
@@ -79,7 +83,7 @@ export const vacantUnits = pgTable("vacant_units", {
 });
 
 export const units = pgTable("units", {
-  id: text("id").primaryKey(),
+  id: text("id").primaryKey().$defaultFn(() => randomUUID()),
   agencyId: text("agency_id"),
   plotId: text("plot_id"),
   unitNumber: text("unit_number").notNull(),
@@ -93,7 +97,7 @@ export const units = pgTable("units", {
 });
 
 export const payments = pgTable("payments", {
-  id: text("id").primaryKey(),
+  id: text("id").primaryKey().$defaultFn(() => randomUUID()),
   agencyId: text("agency_id"),
   tenantId: text("tenant_id"),
   tenantName: text("tenant_name"),
@@ -113,7 +117,7 @@ export const payments = pgTable("payments", {
 });
 
 export const rentPayments = pgTable("rent_payments", {
-  id: text("id").primaryKey(),
+  id: text("id").primaryKey().$defaultFn(() => randomUUID()),
   agencyId: text("agency_id"),
   tenantId: text("tenant_id"),
   tenantName: text("tenant_name"),
@@ -133,7 +137,7 @@ export const rentPayments = pgTable("rent_payments", {
 });
 
 export const subscriptionPayments = pgTable("subscription_payments", {
-  id: text("id").primaryKey(),
+  id: text("id").primaryKey().$defaultFn(() => randomUUID()),
   agencyId: text("agency_id"),
   planCode: text("plan_code"),
   amount: integer("amount").default(0).notNull(),
@@ -145,7 +149,7 @@ export const subscriptionPayments = pgTable("subscription_payments", {
 });
 
 export const agreements = pgTable("agreements", {
-  id: text("id").primaryKey(),
+  id: text("id").primaryKey().$defaultFn(() => randomUUID()),
   agencyId: text("agency_id"),
   tenantId: text("tenant_id"),
   plotId: text("plot_id"),
@@ -163,7 +167,7 @@ export const agreements = pgTable("agreements", {
 });
 
 export const agreementPhotos = pgTable("agreement_photos", {
-  id: text("id").primaryKey(),
+  id: text("id").primaryKey().$defaultFn(() => randomUUID()),
   agencyId: text("agency_id"),
   agreementId: text("agreement_id"),
   category: text("category").default("move_in").notNull(),
@@ -174,7 +178,7 @@ export const agreementPhotos = pgTable("agreement_photos", {
 });
 
 export const settings = pgTable("settings", {
-  id: text("id").primaryKey(),
+  id: text("id").primaryKey().$defaultFn(() => randomUUID()),
   agencyId: text("agency_id"),
   key: text("key").notNull(),
   value: text("value"),
@@ -192,6 +196,7 @@ export const renewalClaims = pgTable("renewal_claims", {
   phone: text("phone"),
   status: text("status").default("pending").notNull(),
   notes: text("notes"),
+  note: text("note"),
   reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow(),
 });
@@ -209,12 +214,14 @@ export const tillReceipts = pgTable("till_receipts", {
   matchedTenantId: text("matched_tenant_id"),
   status: text("status").default("unmatched").notNull(),
   rawPayload: text("raw_payload"),
+  rawSms: text("raw_sms"),
   receivedAt: timestamp("received_at", { withTimezone: true }).defaultNow(),
+  redeemedAt: timestamp("redeemed_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow(),
 });
 
 export const notifications = pgTable("notifications", {
-  id: text("id").primaryKey(),
+  id: text("id").primaryKey().$defaultFn(() => randomUUID()),
   agencyId: text("agency_id"),
   recipientId: text("recipient_id"),
   recipientRole: text("recipient_role"),
@@ -229,7 +236,7 @@ export const notifications = pgTable("notifications", {
 });
 
 export const users = pgTable("users", {
-  id: text("id").primaryKey(),
+  id: text("id").primaryKey().$defaultFn(() => randomUUID()),
   agencyId: text("agency_id"),
   fullName: text("full_name"),
   name: text("name"),
@@ -242,7 +249,7 @@ export const users = pgTable("users", {
 });
 
 export const sessions = pgTable("sessions", {
-  id: text("id").primaryKey(),
+  id: text("id").primaryKey().$defaultFn(() => randomUUID()),
   token: text("token"),
   userId: text("user_id"),
   agencyId: text("agency_id"),
