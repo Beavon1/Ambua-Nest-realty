@@ -275,6 +275,8 @@ export default function Home() {
 
   // Tenant form
   const [editingId, setEditingId] = useState<string | null>(null);
+  // Prevents double-submit (duplicate tenants) on slow mobile networks
+  const [tenantSubmitting, setTenantSubmitting] = useState(false);
   const EMPTY_TFORM = { plotName: "", houseNo: "", fullName: "", phone: "", nationalId: "", monthlyRent: "", securityDeposit: "", moveInDate: todayISO(), status: "Active", rentDueDay: "5", electricityBill: "", waterBill: "", penaltyAmount: "", unitType: DEFAULT_UNIT_TYPE, caretakerRoom: false, caretakerRoomNotes: "", caretakerName: "", caretakerPhone: "", waterType: DEFAULT_WATER_TYPE, waterMeterNo: "", powerType: DEFAULT_POWER_TYPE, powerMeterNo: "" };
   const [tForm, setTForm] = useState({ ...EMPTY_TFORM });
   // Dashboard unit filters
@@ -319,6 +321,7 @@ export default function Home() {
   // Caretaker onboarding / scoped unit edit / vacate request
   const EMPTY_ONBOARD = { houseNo: "", fullName: "", phone: "", unitType: DEFAULT_UNIT_TYPE, waterType: DEFAULT_WATER_TYPE, waterMeterNo: "", powerType: DEFAULT_POWER_TYPE, powerMeterNo: "", monthlyRent: "", securityDeposit: "", moveInDate: todayISO(), vacantUnitId: "" };
   const [onboardForm, setOnboardForm] = useState({ ...EMPTY_ONBOARD });
+  const [onboarding, setOnboarding] = useState(false);
   const [showOnboard, setShowOnboard] = useState(false);
   const [unitEditTenant, setUnitEditTenant] = useState<Tenant | null>(null);
   const [unitEditForm, setUnitEditForm] = useState({ unitType: DEFAULT_UNIT_TYPE, waterType: DEFAULT_WATER_TYPE, waterMeterNo: "", powerType: DEFAULT_POWER_TYPE, powerMeterNo: "" });
@@ -557,7 +560,19 @@ export default function Home() {
       const allNetworkDown = [pr, tr, payr, sr].every(r => r.networkError);
       if (allNetworkDown) throw new Error(pr.error || "offline");
       if (pr.ok && Array.isArray(pr.data)) setPlots(pr.data);
-      if (tr.ok && Array.isArray(tr.data)) setTenants(tr.data);
+      if (tr.ok && Array.isArray(tr.data)) {
+        // Strictly one row per tenant id (defensive against any future join),
+        // and never keep an offline "temp-" copy that the cloud already holds.
+        const seen = new Set<string>();
+        const cloud = (tr.data as Tenant[]).filter(t => (seen.has(t.id) ? false : (seen.add(t.id), true)));
+        const key = (t: Tenant) => `${t.plotName.trim().toLowerCase()}|${t.houseNo.trim().toLowerCase()}|${t.fullName.trim().toLowerCase()}`;
+        const cloudKeys = new Set(cloud.map(key));
+        setTenants(prev => {
+          const temps = prev.filter(t => String(t.id).startsWith("temp-"));
+          const keepTemps = temps.filter(t => !cloudKeys.has(key(t)) && !seen.has(t.id));
+          return [...cloud, ...keepTemps];
+        });
+      }
       if (payr.ok && Array.isArray(payr.data)) {
         // Keep locally-saved (unsynced) rows visible on top of the cloud list
         setPayments(prev => {
@@ -961,7 +976,9 @@ export default function Home() {
   /* ---------- Actions ---------- */
   async function handleTenantSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (tenantSubmitting) return;                     // second tap while the first is in flight
     if (!tForm.plotName.trim() || !tForm.houseNo.trim() || !tForm.fullName.trim()) { showToast("Plot, House No and Full Name are required"); return; }
+    setTenantSubmitting(true);
     const payload = {
       plotName: tForm.plotName.trim(),
       houseNo: tForm.houseNo.trim(),
@@ -998,8 +1015,10 @@ export default function Home() {
       }
       showToast("Saved offline — will sync when online");
       resetTenantForm();
+      setTenantSubmitting(false);
       return;
     }
+    try {
     if (editingId) {
       const r = await apiPut<Tenant>("/api/tenants", { id: editingId, ...payload });
       if (r.ok && r.data) {
@@ -1024,6 +1043,9 @@ export default function Home() {
     }
     fetchAll();
     resetTenantForm();
+  } finally {
+      setTenantSubmitting(false);
+    }
   }
 
   function resetTenantForm() {
@@ -1770,6 +1792,9 @@ export default function Home() {
   /** Caretaker onboarding into a vacant/available unit (allowed). */
   async function handleOnboard(e: React.FormEvent) {
     e.preventDefault();
+    if (onboarding) return;
+    setOnboarding(true);
+    try {
     if (!caretakerPlot) return;
     if (!onboardForm.houseNo.trim() || !onboardForm.fullName.trim()) { showToast("House/Unit code and tenant full name are required"); return; }
     if (!online) { showToast("Go online to onboard a tenant (needs cloud confirmation)"); return; }
@@ -1784,6 +1809,7 @@ export default function Home() {
     setOnboardForm({ ...EMPTY_ONBOARD, moveInDate: todayISO() });
     setShowOnboard(false);
     fetchAll();
+    } finally { setOnboarding(false); }
   }
   function pickAvailableUnit(key: string) {
     if (!key) { setOnboardForm(f => ({ ...f, vacantUnitId: "", houseNo: "" })); return; }
@@ -2732,8 +2758,10 @@ The deadline will default to the 5th of next month, latest by 2:00 PM, and Admin
                   <input type="date" value={tForm.moveInDate} onChange={e => setTForm({ ...tForm, moveInDate: e.target.value })} className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-2.5 text-sm outline-none" />
                 </div>
                 <div className="flex gap-2 pt-1">
-                  <button type="submit" className="flex-1 bg-[#0F3D2E] hover:bg-emerald-800 text-white font-bold py-3 rounded-xl text-sm">{editingId ? "Update Tenant" : "Add Tenant"}</button>
-                  {editingId && <button type="button" onClick={resetTenantForm} className="px-4 bg-slate-100 font-bold rounded-xl text-sm">Cancel</button>}
+                  <button type="submit" disabled={tenantSubmitting} aria-busy={tenantSubmitting} className="flex-1 bg-[#0F3D2E] hover:bg-emerald-800 disabled:bg-slate-400 disabled:cursor-not-allowed text-white font-bold py-3 rounded-xl text-sm">
+                    {tenantSubmitting ? (editingId ? "Saving changes…" : "Adding tenant…") : (editingId ? "Update Tenant" : "Add Tenant")}
+                  </button>
+                  {editingId && <button type="button" disabled={tenantSubmitting} onClick={resetTenantForm} className="px-4 bg-slate-100 font-bold rounded-xl text-sm disabled:opacity-50">Cancel</button>}
                 </div>
                 {!online && <p className="text-[11px] text-amber-700 bg-amber-50 p-2 rounded-lg text-center">Offline — will save locally and sync later</p>}
               </form>
@@ -3269,7 +3297,7 @@ The deadline will default to the 5th of next month, latest by 2:00 PM, and Admin
                       <div><label className="text-xs font-bold text-slate-600">⚡ Electricity</label><select value={onboardForm.powerType} onChange={e => setOnboardForm({ ...onboardForm, powerType: e.target.value })} className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-2.5 text-sm outline-none bg-white">{METER_TYPES.map(m => <option key={m}>{m}</option>)}</select><input value={onboardForm.powerMeterNo} onChange={e => setOnboardForm({ ...onboardForm, powerMeterNo: e.target.value })} placeholder="Meter / sub-meter no." className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-2 text-xs outline-none" /></div>
                       <div><label className="text-xs font-bold text-slate-600">Monthly rent (KSh)</label><input type="number" value={onboardForm.monthlyRent} onChange={e => setOnboardForm({ ...onboardForm, monthlyRent: e.target.value })} placeholder="12000" className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-3 text-base outline-none" /></div>
                       <div><label className="text-xs font-bold text-slate-600">Deposit (KSh)</label><input type="number" value={onboardForm.securityDeposit} onChange={e => setOnboardForm({ ...onboardForm, securityDeposit: e.target.value })} placeholder="= rent" className="mt-1 w-full border border-slate-300 rounded-xl px-3 py-3 text-base outline-none" /></div>
-                      <button type="submit" className="sm:col-span-2 bg-emerald-600 text-white font-extrabold py-3.5 rounded-xl text-base">✅ Onboard Tenant (Admin is notified)</button>
+                      <button type="submit" disabled={onboarding} className="sm:col-span-2 bg-emerald-600 disabled:bg-slate-400 text-white font-extrabold py-3.5 rounded-xl text-base">{onboarding ? "Onboarding…" : "✅ Onboard Tenant (Admin is notified)"}</button>
                     </form>
                   )}
                   {available > 0 && (

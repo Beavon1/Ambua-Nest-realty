@@ -10,8 +10,12 @@ export const dynamic = "force-dynamic";
 
 export const GET = withApi(async (req: NextRequest) => {
   const agencyId = await agencyIdOf(req);
+  // Strictly one row per tenant: no joins are used, and DISTINCT ON (id) makes that
+  // guarantee explicit so payments/agreements/photos can never multiply the list.
   const rows = await db.select().from(tenants).where(eq(tenants.agencyId, agencyId)).orderBy(tenants.plotName, tenants.houseNo);
-  return jsonOk(rows);
+  const seen = new Set<string>();
+  const unique = rows.filter((t: any) => (seen.has(t.id) ? false : (seen.add(t.id), true)));
+  return jsonOk(unique);
 });
 
 async function ensurePlot(plotName: string, agencyId: string) {
@@ -72,11 +76,51 @@ export const POST = withApi(async (req: NextRequest) => {
       if (used >= limit) return jsonError(`Unit limit reached (${used}/${limit}) on the ${PLANS[planOf(agency.plan)].label} plan. Upgrade to Growth or Pro to add more units.`, 402, { plan: agency.plan, limit, used });
     }
   }
-  // A unit already occupied by an active tenant cannot be double-let
-  const clash = await db.select().from(tenants).where(sql`${tenants.agencyId} = ${agencyId} AND ${tenants.plotName} = ${String(body.plotName).trim()} AND LOWER(${tenants.houseNo}) = LOWER(${String(body.houseNo).trim()}) AND ${tenants.status} IN ('Active','Notice Given')`);
-  if (clash.length) return jsonError(`House ${body.houseNo} in ${body.plotName} is still occupied by ${clash[0].fullName}. Request a vacate first.`, 409);
+  const plotName = String(body.plotName).trim();
+  const unit = String(body.houseNo).trim();
+  const fullName = String(body.fullName).trim();
+  const phone9 = String(body.phone || "").replace(/\D/g, "").slice(-9);
+
+  // 1) The unit already has an ACTIVE tenant → "An active tenant already exists in this unit"
+  const activeInUnit = await db.select().from(tenants).where(sql`
+    ${tenants.agencyId} = ${agencyId}
+    AND lower(trim(${tenants.plotName})) = lower(trim(${plotName}))
+    AND lower(trim(${tenants.houseNo})) = lower(trim(${unit}))
+    AND ${tenants.status} = 'Active'`);
+  if (activeInUnit.length) {
+    return jsonError(`An active tenant already exists in this unit (House ${unit}, ${plotName} — ${activeInUnit[0].fullName}). Edit that record or complete a vacate before adding another.`, 409, { duplicate: true, unit: unit, plot: plotName, existingTenantId: activeInUnit[0].id });
+  }
+
+  // 2) Same tenant (name and/or phone) already active in another unit → likely a double-submit
+  const sameTenant = await db.select().from(tenants).where(sql`
+    ${tenants.agencyId} = ${agencyId}
+    AND ${tenants.status} = 'Active'
+    AND lower(trim(${tenants.fullName})) = lower(trim(${fullName}))
+    ${phone9 ? sql`AND right(regexp_replace(coalesce(${tenants.phone}, ''), '\D', '', 'g'), 9) = ${phone9}` : sql``}`);
+  if (sameTenant.length) {
+    return jsonError(`${sameTenant[0].fullName} is already registered as an active tenant in House ${sameTenant[0].houseNo} (${sameTenant[0].plotName}). This looks like a duplicate submission.`, 409, { duplicate: true, existingTenantId: sameTenant[0].id });
+  }
+
+  // 3) A unit under notice is still occupied
+  const noticeInUnit = await db.select().from(tenants).where(sql`
+    ${tenants.agencyId} = ${agencyId}
+    AND lower(trim(${tenants.plotName})) = lower(trim(${plotName}))
+    AND lower(trim(${tenants.houseNo})) = lower(trim(${unit}))
+    AND ${tenants.status} = 'Notice Given'`);
+  if (noticeInUnit.length) return jsonError(`House ${unit} in ${plotName} is still occupied by ${noticeInUnit[0].fullName} (vacating). Complete the vacate first.`, 409, { duplicate: true });
   const plot = await ensurePlot(body.plotName, agencyId);
-  const [row] = await db.insert(tenants).values({ ...tenantValues(body, plot?.id || null), agencyId, onboardedBy: role === "caretaker" ? "caretaker" : "admin" }).returning();
+  let row: any;
+  try {
+    [row] = await db.insert(tenants).values({ ...tenantValues(body, plot?.id || null), agencyId, onboardedBy: role === "caretaker" ? "caretaker" : "admin" }).returning();
+  } catch (err: any) {
+    // Partial unique index (agency_id, plot, unit) WHERE status='Active' — two requests raced.
+    const code = err?.code || err?.cause?.code;
+    const detail = String(err?.detail || err?.cause?.detail || err?.message || "");
+    if (code === "23505" && /tenants_active_unit_uidx|agency_id.*plot_name.*house_no/i.test(detail)) {
+      return jsonError("An active tenant already exists in this unit. Refresh the list — your record may have already been saved.", 409, { duplicate: true });
+    }
+    throw err;
+  }
   if (role === "caretaker") {
     try {
       await db.insert(notifications).values({ type: "tenant_onboarded", title: `🏠 Caretaker onboarded ${row.fullName} → H${row.houseNo}`, message: `${row.plotName} — ${row.fullName} (${row.phone || "no phone"}) moved into House ${row.houseNo} (${row.unitType}). Rent ${row.monthlyRent}. Review in Tenants & Units.`, recipientRole: "admin", agencyId, plotName: row.plotName, houseNo: row.houseNo, tenantName: row.fullName, phone: row.phone, amount: row.monthlyRent, tenantId: row.id, status: "unread" });
@@ -109,6 +153,16 @@ export const PUT = withApi(async (req: NextRequest) => {
 
   if (!body.plotName || !body.houseNo || !body.fullName) {
     return jsonError("Plot, House No and Full Name required", 400);
+  }
+  // Cannot move a tenant into a unit that already has another ACTIVE tenant
+  const occupied = await db.select().from(tenants).where(sql`
+    ${tenants.agencyId} = ${agencyId}
+    AND ${tenants.id} <> ${body.id}
+    AND lower(trim(${tenants.plotName})) = lower(trim(${String(body.plotName).trim()}))
+    AND lower(trim(${tenants.houseNo})) = lower(trim(${String(body.houseNo).trim()}))
+    AND ${tenants.status} = 'Active'`);
+  if (occupied.length && (body.status || "Active") === "Active") {
+    return jsonError(`An active tenant already exists in this unit (${occupied[0].fullName}).`, 409, { duplicate: true, existingTenantId: occupied[0].id });
   }
   const plot = await ensurePlot(body.plotName, agencyId);
   const prev = (await db.select().from(tenants).where(and(eq(tenants.id, body.id), eq(tenants.agencyId, agencyId))))[0] as any;

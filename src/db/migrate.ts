@@ -205,6 +205,48 @@ export const SCHEMA_SQL: string[] = [
   `ALTER TABLE "vacant_units" ALTER COLUMN "unit_type" SET DEFAULT 'Bed Sitter'`,
   `UPDATE "vacant_units" SET "unit_type" = 'Bed Sitter' WHERE "unit_type" IS NULL OR "unit_type" NOT IN ('One Bedroom','Bed Sitter','Single Room','Shop')`,
 
+  `DROP INDEX IF EXISTS "tenants_active_unit_uidx"`,
+  // ---------- tenants: safe dedupe (per agency/plot/unit, Active only) ----------
+  // Keeps the record with the most linked payments (ties → earliest created_at), reassigns
+  // orphaned payments/agreements/notifications to the survivor, then deletes the duplicates.
+  `DO $$
+   DECLARE r record; keep uuid; dup uuid;
+   BEGIN
+     FOR r IN
+       SELECT agency_id, lower(trim(plot_name)) AS pn, lower(trim(house_no)) AS un
+       FROM "tenants"
+       WHERE status = 'Active'
+       GROUP BY 1,2,3
+       HAVING count(*) > 1
+     LOOP
+       SELECT t.id INTO keep
+       FROM "tenants" t
+       WHERE t.agency_id IS NOT DISTINCT FROM r.agency_id
+         AND lower(trim(t.plot_name)) = r.pn
+         AND lower(trim(t.house_no)) = r.un
+         AND t.status = 'Active'
+       ORDER BY (SELECT count(*) FROM "payments" p WHERE p.tenant_id = t.id) DESC, t.created_at ASC
+       LIMIT 1;
+
+       FOR dup IN
+         SELECT t.id FROM "tenants" t
+         WHERE t.agency_id IS NOT DISTINCT FROM r.agency_id
+           AND lower(trim(t.plot_name)) = r.pn
+           AND lower(trim(t.house_no)) = r.un
+           AND t.status = 'Active' AND t.id <> keep
+       LOOP
+         UPDATE "payments" SET tenant_id = keep WHERE tenant_id = dup;
+         UPDATE "agreements" SET tenant_id = keep WHERE tenant_id = dup;
+         UPDATE "notifications" SET tenant_id = keep WHERE tenant_id = dup;
+         DELETE FROM "tenants" WHERE id = dup;
+       END LOOP;
+     END LOOP;
+   END $$`,
+  // Enforce it: one ACTIVE tenant per unit per agency (case/space-insensitive).
+  `CREATE UNIQUE INDEX "tenants_active_unit_uidx"
+     ON "tenants" ("agency_id", lower(trim("plot_name")), lower(trim("house_no")))
+     WHERE "status" = 'Active'`,
+
   // ---------- payments ----------
   `CREATE TABLE IF NOT EXISTS "payments" (
     "id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
