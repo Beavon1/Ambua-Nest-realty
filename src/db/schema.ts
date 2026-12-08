@@ -162,3 +162,16 @@ export const notifications = pgTable("notifications", {
   readAt: timestamp("read_at"),
   createdAt: timestamp("created_at").defaultNow(),
 });
+
+export const users = pgTable("users", {
+  id: text("id").primaryKey(),
+  agencyId: text("agency_id"),
+  fullName: text("full_name"),
+  name: text("name"),
+  email: text("email"),
+  phone: text("phone"),
+  role: text("role").default("admin").notNull(),
+  passwordHash: text("password_hash"),
+  status: text("status").default("active").notNull(),
+  createdAt: timestamp("created_at").defaultNow(),
+});
