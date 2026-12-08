@@ -125,3 +125,75 @@ export const subscriptionPayments = pgTable("subscription_payments", {
   monthsCredited: integer("months_credited").notNull().default(0),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+// ---------------------------------------------------------------------------
+// Till SMS receipts: every M-Pesa Till / Equity SMS received by the platform webhook,
+// plus how it was matched to an agency / renewal claim.
+// ---------------------------------------------------------------------------
+export const tillReceipts = pgTable(
+  "till_receipts",
+  {
+    id: serial("id").primaryKey(),
+    receiptCode: text("receipt_code").notNull(), // M-Pesa / bank transaction code
+    amount: money("amount").notNull().default(0),
+    senderPhone: text("sender_phone").notNull().default(""),
+    senderName: text("sender_name").notNull().default(""),
+    rawText: text("raw_text").notNull().default(""),
+    channel: text("channel").notNull().default("till"), // till | paybill
+    receivedAt: timestamp("received_at", { withTimezone: true }).notNull().defaultNow(),
+    matchedAgencyId: integer("matched_agency_id"),
+    matchedClaimId: integer("matched_claim_id"),
+    status: text("status").notNull().default("unmatched"), // unmatched | matched | applied | partial
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("till_receipts_receipt_code_uq").on(t.receiptCode),
+    index("till_receipts_agency_idx").on(t.matchedAgencyId),
+  ],
+);
+
+// ---------------------------------------------------------------------------
+// Vacant units register (listing / vacate records), always scoped by agency.
+// ---------------------------------------------------------------------------
+export const UNIT_TYPES = [
+  "single room",
+  "bedsitter",
+  "studio",
+  "1 bedroom",
+  "2 bedroom",
+  "3 bedroom",
+  "maisonette",
+  "shop",
+  "office",
+  "other",
+] as const;
+export type UnitType = (typeof UNIT_TYPES)[number];
+
+export const METER_TYPES = ["prepaid", "postpaid", "shared", "none"] as const;
+export type MeterType = (typeof METER_TYPES)[number];
+
+export const vacantUnits = pgTable(
+  "vacant_units",
+  {
+    id: serial("id").primaryKey(),
+    agencyId: integer("agency_id").notNull(),
+    plotId: integer("plot_id").notNull(),
+    unitNumber: text("unit_number").notNull(),
+    unitType: text("unit_type").notNull().default("single room"),
+    rent: money("rent").notNull().default(0),
+    deposit: money("deposit").notNull().default(0),
+    meterType: text("meter_type").notNull().default("prepaid"),
+    meterNumber: text("meter_number").notNull().default(""),
+    status: text("status").notNull().default("vacant"), // vacant | let | withdrawn
+    notes: text("notes").notNull().default(""),
+    vacatedAt: timestamp("vacated_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    // One open vacancy per agency + plot + unit (prevents duplicate listings).
+    uniqueIndex("vacant_units_open_uq")
+      .on(t.agencyId, t.plotId, t.unitNumber)
+      .where(sql`${t.status} = 'vacant'`),
+    index("vacant_units_agency_idx").on(t.agencyId),
+  ],
+);
