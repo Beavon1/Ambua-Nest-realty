@@ -1,6 +1,6 @@
 import { eq, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { payments, tenants } from "@/db/schema";
+import { rentPayments, tenants } from "@/db/schema";
 
 export function monthsDue(moveIn: string, now = new Date()) {
   const d = new Date(moveIn + "T00:00:00Z");
@@ -12,10 +12,10 @@ export function monthsDue(moveIn: string, now = new Date()) {
 /** Paid totals per tenant for one agency. Plain aggregate, no joins. */
 export async function paidByTenant(agencyId: number) {
   const rows = await db
-    .select({ tenantId: payments.tenantId, total: sql<number>`coalesce(sum(${payments.amount}),0)::float8` })
-    .from(payments)
-    .where(eq(payments.agencyId, agencyId))
-    .groupBy(payments.tenantId);
+    .select({ tenantId: rentPayments.tenantId, total: sql<number>`coalesce(sum(${rentPayments.amount}),0)::float8` })
+    .from(rentPayments)
+    .where(eq(rentPayments.agencyId, agencyId))
+    .groupBy(rentPayments.tenantId);
   return new Map(rows.map((r) => [r.tenantId, r.total]));
 }
 

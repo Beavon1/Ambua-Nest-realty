@@ -1,7 +1,7 @@
 import { and, desc, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { db } from "@/db";
-import { payments, tenants } from "@/db/schema";
+import { rentPayments, tenants } from "@/db/schema";
 import { fail, isUniqueViolation, requireAgency } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
@@ -12,9 +12,9 @@ export async function GET() {
   const agencyId = g.ctx.agency.id;
   const rows = await db
     .select()
-    .from(payments)
-    .where(eq(payments.agencyId, agencyId))
-    .orderBy(desc(payments.paidOn), desc(payments.id))
+    .from(rentPayments)
+    .where(eq(rentPayments.agencyId, agencyId))
+    .orderBy(desc(rentPayments.paidOn), desc(rentPayments.id))
     .limit(200);
   const ts = await db.select({ id: tenants.id, name: tenants.name }).from(tenants).where(eq(tenants.agencyId, agencyId));
   const names = new Map(ts.map((t) => [t.id, t.name]));
@@ -45,7 +45,7 @@ export async function POST(req: Request) {
 
   try {
     const [row] = await db
-      .insert(payments)
+      .insert(rentPayments)
       .values({ agencyId, tenantId, amount, method, reference, paidOn, note })
       .returning();
     return NextResponse.json({ payment: row }, { status: 201 });

@@ -4,7 +4,7 @@ import { notFound, redirect } from "next/navigation";
 import PrintButton from "@/components/print-button";
 import { AgencyStamp, DocHeader, PlatformFooter } from "@/components/doc-parts";
 import { db } from "@/db";
-import { plots, payments, tenants, units } from "@/db/schema";
+import { plots, rentPayments, tenants, units } from "@/db/schema";
 import { getSession } from "@/lib/auth";
 import { tenantsWithBalance } from "@/lib/balances";
 import { agencyLabel } from "@/lib/brand";
@@ -30,8 +30,8 @@ export default async function ReceiptPage({ params }: { params: Promise<{ id: st
   // Always scoped to the logged-in agency.
   const [pay] = await db
     .select()
-    .from(payments)
-    .where(and(eq(payments.id, payId), eq(payments.agencyId, agencyId)))
+    .from(rentPayments)
+    .where(and(eq(rentPayments.id, payId), eq(rentPayments.agencyId, agencyId)))
     .limit(1);
   if (!pay) notFound();
   const [tenant] = await db
