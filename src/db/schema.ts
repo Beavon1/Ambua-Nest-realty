@@ -89,8 +89,8 @@ export const tenants = pgTable(
   ],
 );
 
-export const rentPayments = pgTable(
-  "rent_payments",
+export const payments = pgTable(
+  "payments",
   {
     id: serial("id").primaryKey(),
     agencyId: integer("agency_id").notNull(),
@@ -109,6 +109,9 @@ export const rentPayments = pgTable(
     index("rent_payments_agency_idx").on(t.agencyId),
   ],
 );
+
+/** Backwards-compatible alias (this table is `payments`; never renamed in the database). */
+export const rentPayments = payments;
 
 // Subscription payments received on the platform Till / Paybill (via SMS forwarder).
 export const subscriptionPayments = pgTable("subscription_payments", {
@@ -196,4 +199,115 @@ export const vacantUnits = pgTable(
       .where(sql`${t.status} = 'vacant'`),
     index("vacant_units_agency_idx").on(t.agencyId),
   ],
+);
+
+// ---------------------------------------------------------------------------
+// Per-agency settings (key/value), e.g. receipt footer, rent due day, SMS toggles.
+// ---------------------------------------------------------------------------
+export const settings = pgTable(
+  "settings",
+  {
+    id: serial("id").primaryKey(),
+    agencyId: integer("agency_id").notNull(),
+    key: text("key").notNull(),
+    value: text("value").notNull().default(""),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("settings_agency_key_uq").on(t.agencyId, t.key)],
+);
+
+// Agency subscription renewal claims ("I paid, please verify"), matched against till_receipts.
+export const renewalClaims = pgTable(
+  "renewal_claims",
+  {
+    id: serial("id").primaryKey(),
+    agencyId: integer("agency_id").notNull(),
+    amount: money("amount").notNull().default(0),
+    mpesaCode: text("mpesa_code").notNull().default(""),
+    payerPhone: text("payer_phone").notNull().default(""),
+    months: integer("months").notNull().default(1),
+    note: text("note").notNull().default(""),
+    status: text("status").notNull().default("pending"), // pending | approved | rejected
+    tillReceiptId: integer("till_receipt_id"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+  },
+  (t) => [index("renewal_claims_agency_idx").on(t.agencyId)],
+);
+
+export const notifications = pgTable(
+  "notifications",
+  {
+    id: serial("id").primaryKey(),
+    agencyId: integer("agency_id").notNull(),
+    userId: integer("user_id"),
+    kind: text("kind").notNull().default("info"),
+    title: text("title").notNull().default(""),
+    body: text("body").notNull().default(""),
+    readAt: timestamp("read_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("notifications_agency_idx").on(t.agencyId)],
+);
+
+// Tenancy agreements (token powers the tenant "sign-only" link).
+export const agreements = pgTable(
+  "agreements",
+  {
+    id: serial("id").primaryKey(),
+    agencyId: integer("agency_id").notNull(),
+    tenantId: integer("tenant_id").notNull(),
+    token: text("token").notNull(),
+    status: text("status").notNull().default("draft"), // draft | sent | signed
+    terms: text("terms").notNull().default(""),
+    signedName: text("signed_name").notNull().default(""),
+    signatureData: text("signature_data").notNull().default(""),
+    signedAt: timestamp("signed_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("agreements_token_uq").on(t.token), index("agreements_agency_idx").on(t.agencyId)],
+);
+
+export const agreementPhotos = pgTable(
+  "agreement_photos",
+  {
+    id: serial("id").primaryKey(),
+    agencyId: integer("agency_id").notNull(),
+    agreementId: integer("agreement_id").notNull(),
+    url: text("url").notNull().default(""), // URL or data URI
+    caption: text("caption").notNull().default(""),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("agreement_photos_agency_idx").on(t.agencyId)],
+);
+
+export const vacateNotices = pgTable(
+  "vacate_notices",
+  {
+    id: serial("id").primaryKey(),
+    agencyId: integer("agency_id").notNull(),
+    tenantId: integer("tenant_id").notNull(),
+    noticeDate: text("notice_date").notNull(),
+    vacateDate: text("vacate_date").notNull(),
+    reason: text("reason").notNull().default(""),
+    status: text("status").notNull().default("pending"), // pending | acknowledged | completed | cancelled
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("vacate_notices_agency_idx").on(t.agencyId)],
+);
+
+// Caretaker house photos (move-in / condition photos).
+export const housePhotos = pgTable(
+  "house_photos",
+  {
+    id: serial("id").primaryKey(),
+    agencyId: integer("agency_id").notNull(),
+    plotId: integer("plot_id"),
+    unitId: integer("unit_id"),
+    url: text("url").notNull().default(""), // URL or data URI
+    caption: text("caption").notNull().default(""),
+    uploadedBy: text("uploaded_by").notNull().default(""),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("house_photos_agency_idx").on(t.agencyId)],
 );

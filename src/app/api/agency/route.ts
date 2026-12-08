@@ -1,7 +1,7 @@
 import { and, eq, sql } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { db } from "@/db";
-import { plots, rentPayments, units } from "@/db/schema";
+import { plots, payments, units } from "@/db/schema";
 import { requireAgency } from "@/lib/auth";
 import { tenantsWithBalance } from "@/lib/balances";
 import { accessState, monthlyFee, PAYBILL_NUMBER, TILL_NAME, TILL_NUMBER } from "@/lib/billing";
@@ -27,9 +27,9 @@ export async function GET() {
   const monthStart = new Date();
   const ms = `${monthStart.getUTCFullYear()}-${String(monthStart.getUTCMonth() + 1).padStart(2, "0")}-01`;
   const [collected] = await db
-    .select({ total: sql<number>`coalesce(sum(${rentPayments.amount}),0)::float8` })
-    .from(rentPayments)
-    .where(and(eq(rentPayments.agencyId, agency.id), sql`${rentPayments.paidOn} >= ${ms}`));
+    .select({ total: sql<number>`coalesce(sum(${payments.amount}),0)::float8` })
+    .from(payments)
+    .where(and(eq(payments.agencyId, agency.id), sql`${payments.paidOn} >= ${ms}`));
 
   const totalUnits = unitRow?.n ?? 0;
   const st = accessState(agency);
