@@ -1,51 +1,107 @@
-import { db } from "@/db";
-import { agencies } from "@/db/schema";
-import { eq } from "drizzle-orm";
-import { NextRequest } from "next/server";
-import { withApi, jsonOk, jsonError, readJsonBody } from "@/lib/api-utils";
-import { resolveAgency, PLANS, planOf } from "@/lib/tenant";
-import { TILL_NUMBER, TILL_NAME, tillConfig } from "@/lib/subscription-pay";
+import { NextRequest, NextResponse } from "next/server";
+import { resolveAuthenticatedAgency } from "@/lib/tenant";
+import { TILL_NAME, TILL_NUMBER } from "@/lib/types";
+import { jsonError } from "@/lib/api-utils";
+import { normalizeKenyanPhone254 } from "@/lib/messages";
 
 export const dynamic = "force-dynamic";
 
-/** POST { agencyId, phone, months? } — Daraja STK Push hook for subscription renewals (Platform Owner). */
-export const POST = withApi(async (req: NextRequest) => {
-  const me = await resolveAgency(req);
-  if (!me.isPrimary) return jsonError("Platform Owner access only", 403);
-  const body = await readJsonBody(req);
-  const rows = await db.select().from(agencies).where(eq(agencies.id, String(body.agencyId || "")));
-  const a: any = rows[0];
-  if (!a) return jsonError("Agency not found", 404);
-  const months = Math.max(1, Math.min(12, Number(body.months) || 1));
-  const amount = months * (a.monthlyFeeKes || PLANS[planOf(a.plan)].monthlyFeeKes);
-  const key = process.env.DARAJA_CONSUMER_KEY, secret = process.env.DARAJA_CONSUMER_SECRET, shortcode = process.env.DARAJA_SHORTCODE, passkey = process.env.DARAJA_PASSKEY, env = process.env.DARAJA_ENV || "sandbox";
-  if (!key || !secret || !shortcode || !passkey) {
-    const cfg = tillConfig(a);
-    return jsonOk({
-      ok: false, configured: false, amount,
-      till: { tillNumber: cfg.tillNumber || TILL_NUMBER, tillName: cfg.tillName || TILL_NAME, method: "M-Pesa Buy Goods (Till)" },
-      agency: { id: a.id, name: a.name },
-      message: `Daraja is not configured (optional). Pay via M-Pesa Buy Goods — Till Number: ${cfg.tillNumber || TILL_NUMBER} (Till Name: ${cfg.tillName || TILL_NAME}) for KSh ${amount.toLocaleString("en-KE")}, then send the M-Pesa confirmation code to the platform owner — or paste it in the workspace renewal box to auto-renew.`,
-    });
-  }
+export async function POST(req: NextRequest) {
   try {
-    const base = env === "production" ? "https://api.safaricom.co.ke" : "https://sandbox.safaricom.co.ke";
-    const auth = Buffer.from(`${key}:${secret}`).toString("base64");
-    const tr = await fetch(`${base}/oauth/v1/generate?grant_type=client_credentials`, { headers: { Authorization: `Basic ${auth}` } });
-    const token: any = await tr.json();
-    const ts = new Date().toISOString().replace(/[-T:.Z]/g, "").slice(0, 14);
-    const password = Buffer.from(`${shortcode}${passkey}${ts}`).toString("base64");
-    const phone = String(body.phone || a.phone || "").replace(/\D/g, "").replace(/^0/, "254");
-    const pr = await fetch(`${base}/mpesa/stkpush/v1/processrequest`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${token.access_token}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ BusinessShortCode: shortcode, Password: password, Timestamp: ts, TransactionType: "CustomerPayBillOnline", Amount: amount, PartyA: phone, PartyB: shortcode, PhoneNumber: phone, CallBackURL: `${process.env.NEXT_PUBLIC_BASE_URL || ""}/api/platform/stk-push`, AccountReference: `ANR-${a.slug}`.slice(0, 12), TransactionDesc: `${months} month subscription` }),
-    });
-    const data = await pr.json();
-    return jsonOk({ ok: pr.ok, configured: true, amount, months, agency: { id: a.id, name: a.name }, daraja: data });
-  } catch (err: any) {
-    return jsonError(`Daraja request failed: ${err?.message || err}`, 502);
-  }
-});
+    const { agency } = await resolveAuthenticatedAgency();
+    if (!agency) return jsonError("Unauthorized", 401);
 
-export const GET = withApi(async () => jsonOk({ ok: true, endpoint: "stk-push", method: "POST", body: { agencyId: "uuid", phone: "07XXXXXXXX", months: 1 }, till: { tillNumber: TILL_NUMBER, tillName: TILL_NAME, method: "M-Pesa Buy Goods (Till)" } }));
+    const body = await req.json().catch(() => null);
+    const phone = normalizeKenyanPhone254(String(body?.phone || agency.phone));
+    const amount = Number(body?.amount || agency.monthlyFee || 1500);
+
+    const hasDaraja = Boolean(
+      process.env.DARAJA_CONSUMER_KEY &&
+        process.env.DARAJA_CONSUMER_SECRET &&
+        process.env.DARAJA_SHORTCODE &&
+        process.env.DARAJA_PASSKEY
+    );
+
+    if (!hasDaraja) {
+      return NextResponse.json({
+        ok: true,
+        mode: "manual_till_fallback",
+        paymentMethod: "Safaricom M-Pesa Buy Goods (Till Number)",
+        tillNumber: TILL_NUMBER,
+        tillName: TILL_NAME,
+        amount,
+        phone,
+        instructions: `Pay via M-Pesa Buy Goods — Till Number: ${TILL_NUMBER} (Till Name: ${TILL_NAME}), then paste your M-Pesa confirmation message below to auto-renew.`,
+      });
+    }
+
+    // Daraja STK Push hook ready for when DARAJA_* env vars are added
+    const auth = Buffer.from(
+      `${process.env.DARAJA_CONSUMER_KEY}:${process.env.DARAJA_CONSUMER_SECRET}`
+    ).toString("base64");
+    const envBase =
+      process.env.DARAJA_ENV === "production"
+        ? "https://api.safaricom.co.ke"
+        : "https://sandbox.safaricom.co.ke";
+
+    const tokenRes = await fetch(
+      `${envBase}/oauth/v1/generate?grant_type=client_credentials`,
+      { headers: { Authorization: `Basic ${auth}` } }
+    );
+    const tokenJson = (await tokenRes.json().catch(() => ({}))) as {
+      access_token?: string;
+    };
+
+    if (!tokenJson.access_token) {
+      return NextResponse.json({
+        ok: true,
+        mode: "manual_till_fallback",
+        tillNumber: TILL_NUMBER,
+        tillName: TILL_NAME,
+        amount,
+        instructions: `Pay via M-Pesa Buy Goods — Till Number: ${TILL_NUMBER} (Till Name: ${TILL_NAME}).`,
+      });
+    }
+
+    const timestamp = new Date()
+      .toISOString()
+      .replace(/[-:TZ.]/g, "")
+      .slice(0, 14);
+    const shortcode = process.env.DARAJA_SHORTCODE!;
+    const passkey = process.env.DARAJA_PASSKEY!;
+    const password = Buffer.from(`${shortcode}${passkey}${timestamp}`).toString("base64");
+
+    const stkRes = await fetch(`${envBase}/mpesa/stkpush/v1/processrequest`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${tokenJson.access_token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        BusinessShortCode: shortcode,
+        Password: password,
+        Timestamp: timestamp,
+        TransactionType: "CustomerBuyGoodsOnline",
+        Amount: amount,
+        PartyA: phone,
+        PartyB: TILL_NUMBER,
+        PhoneNumber: phone,
+        CallBackURL: process.env.DARAJA_CALLBACK_URL || "https://example.com/callback",
+        AccountReference: agency.slug.slice(0, 12),
+        TransactionDesc: `Subscription ${agency.name}`,
+      }),
+    });
+
+    const stkData = await stkRes.json().catch(() => ({}));
+    return NextResponse.json({
+      ok: true,
+      mode: "daraja_stk",
+      tillNumber: TILL_NUMBER,
+      tillName: TILL_NAME,
+      stkData,
+    });
+  } catch (err) {
+    console.error("POST /api/platform/stk-push error:", err);
+    return jsonError(err instanceof Error ? err.message : "STK push failed.", 500);
+  }
+}

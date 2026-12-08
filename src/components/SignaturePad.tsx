@@ -1,61 +1,107 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
 
-/**
- * Canvas signature pad (mouse + touch). onChange(dataUrl | "") — PNG with transparent background.
- * Also accepts an uploaded image of a pen signature / signed scan via the "Upload" button.
- */
-export default function SignaturePad({ value, onChange, height = 160, label = "Sign here" }: { value?: string; onChange: (dataUrl: string) => void; height?: number; label?: string }) {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const drawing = useRef(false);
-  const last = useRef<{ x: number; y: number } | null>(null);
-  const [hasInk, setHasInk] = useState(!!value);
-  const fileRef = useRef<HTMLInputElement>(null);
+import React, { useEffect, useRef, useState } from "react";
+
+interface SignaturePadProps {
+  value?: string;
+  onChange: (dataUrl: string) => void;
+  disabled?: boolean;
+}
+
+export function SignaturePad({ value, onChange, disabled }: SignaturePadProps) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const drawingRef = useRef(false);
+  const [hasStroke, setHasStroke] = useState(Boolean(value));
 
   useEffect(() => {
-    const c = canvasRef.current; if (!c) return;
-    const ratio = Math.max(1, window.devicePixelRatio || 1);
-    const w = c.clientWidth || 600;
-    c.width = w * ratio; c.height = height * ratio;
-    const ctx = c.getContext("2d")!; ctx.scale(ratio, ratio);
-    ctx.lineWidth = 2.4; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.strokeStyle = "#0f172a";
-    if (value) { const img = new Image(); img.onload = () => { ctx.clearRect(0, 0, w, height); ctx.drawImage(img, 0, 0, w, height); }; img.src = value; }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [height]);
+    setHasStroke(Boolean(value));
+  }, [value]);
 
-  const pos = (e: any) => {
-    const c = canvasRef.current!; const r = c.getBoundingClientRect();
-    const p = e.touches ? e.touches[0] : e;
-    return { x: p.clientX - r.left, y: p.clientY - r.top };
-  };
-  const start = (e: any) => { e.preventDefault(); drawing.current = true; last.current = pos(e); };
-  const move = (e: any) => {
-    if (!drawing.current) return; e.preventDefault();
-    const c = canvasRef.current!; const ctx = c.getContext("2d")!; const p = pos(e);
-    ctx.beginPath(); ctx.moveTo(last.current!.x, last.current!.y); ctx.lineTo(p.x, p.y); ctx.stroke();
-    last.current = p; if (!hasInk) setHasInk(true);
-  };
-  const end = () => { if (!drawing.current) return; drawing.current = false; last.current = null; onChange(canvasRef.current!.toDataURL("image/png")); };
-  const clear = () => { const c = canvasRef.current!; const ctx = c.getContext("2d")!; ctx.clearRect(0, 0, c.width, c.height); setHasInk(false); onChange(""); };
-  const upload = (f: File) => {
-    if (!f.type.startsWith("image/")) return;
-    const reader = new FileReader();
-    reader.onload = () => { const url = reader.result as string; const img = new Image(); img.onload = () => { const c = canvasRef.current!; const ctx = c.getContext("2d")!; const w = c.clientWidth, h = height; ctx.clearRect(0, 0, w, h); const s = Math.min(w / img.width, h / img.height); const dw = img.width * s, dh = img.height * s; ctx.drawImage(img, (w - dw) / 2, (h - dh) / 2, dw, dh); setHasInk(true); onChange(c.toDataURL("image/png")); }; img.src = url; };
-    reader.readAsDataURL(f);
-  };
+  function getPoint(e: React.PointerEvent<HTMLCanvasElement>) {
+    const canvas = canvasRef.current;
+    if (!canvas) return { x: 0, y: 0 };
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: ((e.clientX - rect.left) / rect.width) * canvas.width,
+      y: ((e.clientY - rect.top) / rect.height) * canvas.height,
+    };
+  }
+
+  function handlePointerDown(e: React.PointerEvent<HTMLCanvasElement>) {
+    if (disabled) return;
+    const canvas = canvasRef.current;
+    const ctx = canvas?.getContext("2d");
+    if (!canvas || !ctx) return;
+    canvas.setPointerCapture(e.pointerId);
+    drawingRef.current = true;
+    const pt = getPoint(e);
+    ctx.strokeStyle = "#0f172a";
+    ctx.lineWidth = 2.4;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.beginPath();
+    ctx.moveTo(pt.x, pt.y);
+    setHasStroke(true);
+  }
+
+  function handlePointerMove(e: React.PointerEvent<HTMLCanvasElement>) {
+    if (!drawingRef.current || disabled) return;
+    const ctx = canvasRef.current?.getContext("2d");
+    if (!ctx) return;
+    const pt = getPoint(e);
+    ctx.lineTo(pt.x, pt.y);
+    ctx.stroke();
+  }
+
+  function handlePointerUp() {
+    if (!drawingRef.current) return;
+    drawingRef.current = false;
+    const canvas = canvasRef.current;
+    if (canvas) {
+      onChange(canvas.toDataURL("image/png"));
+    }
+  }
+
+  function clearPad() {
+    const canvas = canvasRef.current;
+    const ctx = canvas?.getContext("2d");
+    if (canvas && ctx) {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+    }
+    setHasStroke(false);
+    onChange("");
+  }
 
   return (
-    <div>
-      <div className="relative border-2 border-dashed border-slate-300 rounded-xl bg-white overflow-hidden touch-none">
-        {!hasInk && <div className="absolute inset-0 flex items-center justify-center text-slate-300 text-sm font-bold pointer-events-none select-none">✍️ {label}</div>}
-        <canvas ref={canvasRef} style={{ width: "100%", height }} onMouseDown={start} onMouseMove={move} onMouseUp={end} onMouseLeave={end} onTouchStart={start} onTouchMove={move} onTouchEnd={end} />
+    <div className="space-y-1.5">
+      <div className="relative rounded-lg border border-slate-300 bg-white overflow-hidden">
+        <canvas
+          ref={canvasRef}
+          width={480}
+          height={140}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
+          className="w-full h-28 touch-none cursor-crosshair block"
+        />
+        {!hasStroke && (
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-xs text-slate-400">
+            Draw signature here with finger or mouse (optional if ID entered)
+          </div>
+        )}
       </div>
-      <div className="flex gap-2 mt-2">
-        <button type="button" onClick={clear} className="text-xs font-bold bg-slate-100 px-3 py-1.5 rounded-lg">Clear</button>
-        <button type="button" onClick={() => fileRef.current?.click()} className="text-xs font-bold bg-slate-100 px-3 py-1.5 rounded-lg">⬆ Upload signature image</button>
-        <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={e => { const f = e.target.files?.[0]; if (f) upload(f); e.currentTarget.value = ""; }} />
-        <span className="text-[11px] text-slate-400 self-center">{hasInk ? "✓ captured" : "draw with finger or mouse"}</span>
-      </div>
+      {!disabled && (
+        <div className="flex justify-end">
+          <button
+            type="button"
+            onClick={clearPad}
+            className="text-xs font-medium text-slate-600 hover:text-slate-900 underline"
+          >
+            Clear Signature
+          </button>
+        </div>
+      )}
     </div>
   );
 }

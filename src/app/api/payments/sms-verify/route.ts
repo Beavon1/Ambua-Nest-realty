@@ -1,34 +1,91 @@
-import { NextRequest } from "next/server";
-import { withApi, jsonOk, jsonError, readJsonBody, denyRoles } from "@/lib/api-utils";
-import { verifySmsPayments } from "@/lib/sms-verify";
-import { agencyIdOf } from "@/lib/tenant";
+import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/db";
-import { notifications } from "@/db/schema";
+import { agencies, payments } from "@/db/schema";
+import { ensureBootstrapped } from "@/db/bootstrap";
+import { parseBulkSmsMessages } from "@/lib/sms-parser";
+import { jsonError } from "@/lib/api-utils";
+import { and, eq } from "drizzle-orm";
 
 export const dynamic = "force-dynamic";
 
-/**
- * POST /api/payments/sms-verify — paste raw SMS text, auto-match & verify.
- * Allowed: Landlord (Benedict Nyatangi) and Admin. Body: { text }
- * This is the ONLY payment-related write the Landlord may perform.
- */
-export const POST = withApi(async (req: NextRequest) => {
-  const role = denyRoles(req, ["caretaker", "tenant"], "verifying payments from SMS");
-  const body = await readJsonBody(req);
-  const text = String(body.text || body.sms || "").trim();
-  if (!text) return jsonError("Paste at least one SMS message", 400);
-  if (text.length > 60000) return jsonError("Too much text — paste up to ~60,000 characters at a time", 413);
-  const agencyId = await agencyIdOf(req);
-  const summary = await verifySmsPayments(text, role === "landlord" ? "landlord" : "admin", role === "landlord" ? "Benedict Nyatangi (Landlord)" : "Admin / Agent", agencyId);
-  if (summary.verified > 0) {
-    try {
-      await db.insert(notifications).values({
-        type: "sms_verified",
-        title: `✓ ${summary.verified} payment${summary.verified > 1 ? "s" : ""} verified from SMS${role === "landlord" ? " by Landlord" : ""}`,
-        message: `${summary.verified} exact match(es) auto-confirmed${summary.mismatches ? ` • ${summary.mismatches} amount mismatch(es)` : ""}${summary.unmatched ? ` • ${summary.unmatched} unmatched code(s)` : ""}.`,
-        agencyId, recipientRole: "admin", status: "unread",
-      });
-    } catch {}
+export async function POST(req: NextRequest) {
+  try {
+    await ensureBootstrapped();
+    const body = await req.json().catch(() => null);
+    const keyHeader =
+      req.headers.get("x-agency-key") ||
+      req.headers.get("authorization")?.replace(/^Bearer\s+/i, "") ||
+      String(body?.key || "");
+
+    if (!keyHeader) {
+      return jsonError("Missing x-agency-key header.", 401);
+    }
+
+    const agencyRows = await db
+      .select()
+      .from(agencies)
+      .where(eq(agencies.smsWebhookKey, keyHeader.trim()))
+      .limit(1);
+
+    const agency = agencyRows[0];
+    if (!agency) {
+      return jsonError("Invalid agency SMS webhook key.", 403);
+    }
+
+    const rawText = String(body?.message || body?.text || body?.rawSms || "");
+    const parsed = parseBulkSmsMessages(rawText);
+    if (parsed.length === 0) {
+      return jsonError("No M-Pesa/Bank transaction codes found in payload.", 400);
+    }
+
+    const agencyPayments = await db
+      .select()
+      .from(payments)
+      .where(eq(payments.agencyId, agency.id));
+
+    const matched: string[] = [];
+    const mismatches: Array<{ txnCode: string; smsAmount: number; loggedAmount: number }> = [];
+    const unmatched: string[] = [];
+
+    for (const item of parsed) {
+      const found = agencyPayments.find(
+        (p) => p.txnCode.toUpperCase() === item.txnCode.toUpperCase()
+      );
+      if (!found) {
+        unmatched.push(item.txnCode);
+        continue;
+      }
+      if (item.amount > 0 && item.amount !== found.amount) {
+        mismatches.push({
+          txnCode: item.txnCode,
+          smsAmount: item.amount,
+          loggedAmount: found.amount,
+        });
+        continue;
+      }
+      const now = new Date();
+      await db
+        .update(payments)
+        .set({
+          landlordSmsVerified: true,
+          landlordSmsVerifiedAt: now,
+          status: found.status === "Pending" ? "Approved" : found.status,
+          approvedAt: found.approvedAt || now,
+          reviewNote: "Verified automatically via Android SMS Webhook",
+        })
+        .where(and(eq(payments.id, found.id), eq(payments.agencyId, agency.id)));
+      matched.push(found.txnCode);
+    }
+
+    return NextResponse.json({
+      ok: true,
+      matched,
+      mismatches,
+      unmatched,
+      summary: `${matched.length} auto-confirmed, ${mismatches.length} mismatches, ${unmatched.length} unmatched.`,
+    });
+  } catch (err) {
+    console.error("POST /api/payments/sms-verify error:", err);
+    return jsonError(err instanceof Error ? err.message : "SMS webhook processing failed.", 500);
   }
-  return jsonOk({ ok: true, ...summary });
-});
+}
