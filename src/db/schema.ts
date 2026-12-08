@@ -201,3 +201,13 @@ export const subscriptionPayments = pgTable("subscription_payments", {
   paidAt: timestamp("paid_at"),
   createdAt: timestamp("created_at").defaultNow(),
 });
+
+export const sessions = pgTable("sessions", {
+  id: text("id").primaryKey(),
+  token: text("token"),
+  userId: text("user_id"),
+  agencyId: text("agency_id"),
+  role: text("role"),
+  expiresAt: timestamp("expires_at"),
+  createdAt: timestamp("created_at").defaultNow(),
+});
