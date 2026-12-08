@@ -175,3 +175,29 @@ export const users = pgTable("users", {
   status: text("status").default("active").notNull(),
   createdAt: timestamp("created_at").defaultNow(),
 });
+
+export const units = pgTable("units", {
+  id: text("id").primaryKey(),
+  agencyId: text("agency_id"),
+  plotId: text("plot_id"),
+  unitNumber: text("unit_number").notNull(),
+  unitType: text("unit_type"),
+  meterType: text("meter_type"),
+  rentAmount: integer("rent_amount").default(0).notNull(),
+  depositAmount: integer("deposit_amount").default(0).notNull(),
+  status: text("status").default("vacant").notNull(),
+  notes: text("notes"),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+export const subscriptionPayments = pgTable("subscription_payments", {
+  id: text("id").primaryKey(),
+  agencyId: text("agency_id"),
+  planCode: text("plan_code"),
+  amount: integer("amount").default(0).notNull(),
+  paymentMethod: text("payment_method"),
+  referenceCode: text("reference_code"),
+  status: text("status").default("pending").notNull(),
+  paidAt: timestamp("paid_at"),
+  createdAt: timestamp("created_at").defaultNow(),
+});
