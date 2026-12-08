@@ -246,3 +246,16 @@ export const tillReceipts = pgTable("till_receipts", {
   rawPayload: text("raw_payload"),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow(),
 });
+export const notifications = pgTable("notifications", {
+  id: text("id").primaryKey(),
+  agencyId: text("agency_id"),
+  recipientId: text("recipient_id"),
+  recipientRole: text("recipient_role"),
+  channel: text("channel"),
+  title: text("title"),
+  message: text("message"),
+  status: text("status"),
+  metadataJson: text("metadata_json"),
+  readAt: timestamp("read_at"),
+  createdAt: timestamp("created_at").defaultNow(),
+});
